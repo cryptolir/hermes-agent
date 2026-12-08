@@ -20,7 +20,18 @@ if [ "$TAG" = "v1" ] && [ "$MODE" != "--local" ]; then
   exit 1
 fi
 
-echo "Building hermes-agent:$TAG from $SHA"
+# The install stamp is what `hermes --version` prints. Upstream CI writes it
+# before `docker build` (.github/workflows/docker.yml); without it the image
+# says "vunknown". PIN is the upstream release this branch sits on (BUILD.md).
+PIN="v0.23.5"
+PIN_SHA=$(git rev-parse "$PIN^{commit}")
+git merge-base --is-ancestor "$PIN_SHA" HEAD || { echo "REFUSED: $PIN is not in this branch" >&2; exit 1; }
+python3 scripts/write_install_stamp.py --output install-stamp.json \
+  --distribution docker --update-mechanism external --source ci \
+  --commit "$PIN_SHA" --base-version "${PIN#v}" --display-version "${PIN#v}" --distance 0
+trap 'rm -f "$ROOT/install-stamp.json"' EXIT
+
+echo "Building hermes-agent:$TAG from $SHA ($PIN)"
 docker build -t "hermes-agent:$TAG" .
 
 if [ "$MODE" = "--local" ]; then
