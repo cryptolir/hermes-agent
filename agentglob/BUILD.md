@@ -7,7 +7,9 @@ This branch (`agentglob-v2`) is the source of the Hermes release images
 ## The pin
 
 Base: upstream tag **`v0.23.5`** = commit **`a428f5344f`** (released
-2026-11-28). Upstream's own `Dockerfile` builds the image; nothing is patched.
+2026-11-28). Upstream's own `Dockerfile` builds the image. Builds after
+`hermes-v2026.12.8.1` add one layer that changes one line, the address the WhatsApp adapter sends to
+([`whatsapp-router/`](whatsapp-router/README.md)). Nothing else is patched.
 
 ## Why this tag (2026-12-08)
 
