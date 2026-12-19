@@ -24,7 +24,7 @@ patched = source.replace(OLD, NEW)
 path.write_text(patched)
 py_compile.compile(str(path), doraise=True)
 # Another hard-coded address at Meta, anywhere in Hermes, would go around the router.
-SKIP = {"tests", "uv-cache", "node_modules", ".venv", "venv", "website", "docs"}
+SKIP = {"agentglob", "tests", "uv-cache", "node_modules", ".venv", "venv", "website", "docs"}
 left = [
     str(f)
     for f in pathlib.Path(sys.argv[1]).rglob("*.py")
