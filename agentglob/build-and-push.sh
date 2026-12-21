@@ -33,7 +33,7 @@ trap 'rm -f "$ROOT/install-stamp.json"' EXIT
 
 echo "Building hermes-agent:$TAG from $SHA ($PIN)"
 docker build -t "hermes-agent:$TAG-upstream" .
-# Our one change (whatsapp-router/README.md). Nothing is pushed unless its check passes.
+# Our WhatsApp changes (whatsapp-router/README.md). Nothing is pushed unless its check passes.
 docker build --build-arg "BASE=hermes-agent:$TAG-upstream" -t "hermes-agent:$TAG" agentglob/whatsapp-router
 agentglob/whatsapp-router/check.sh "hermes-agent:$TAG"
 docker rmi "hermes-agent:$TAG-upstream" >/dev/null
