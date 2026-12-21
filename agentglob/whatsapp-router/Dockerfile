@@ -8,3 +8,5 @@ COPY patch.py /tmp/patch.py
 RUN python3 /tmp/patch.py /opt/hermes && rm /tmp/patch.py
 # The dashboard refuses to connect WhatsApp to an Agent whose image lacks this label.
 LABEL com.agentglob.whatsapp-router="1"
+# The dashboard says "upgrade this Agent" for the contact when this one is missing.
+LABEL com.agentglob.whatsapp-contact="1"
