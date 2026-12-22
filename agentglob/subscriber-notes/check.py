@@ -1,4 +1,4 @@
-"""Run by check.sh inside the image: the patched Hermes itself, no network, no model. PM-T1..T6 rule by rule."""
+"""Run by check.sh inside the image: the patched Hermes itself, no network, no model. PM-T1..T10 rule by rule."""
 import json
 import os
 import pathlib
@@ -77,6 +77,11 @@ def call(**args) -> dict:
     return json.loads(registry.dispatch("subscriber_note", args))
 
 
+def report(text) -> dict:
+    from tools.registry import registry
+    return json.loads(registry.dispatch("owner_report", {"text": text}))
+
+
 def files() -> dict[str, str]:
     return {p.name: p.read_text() for p in NOTES.glob("*")} if NOTES.exists() else {}
 
@@ -90,10 +95,11 @@ def check_off() -> None:
         write(config)
         for user in (OWNER, A, None):
             got = toolsets(source(user))
-            assert N.TOOLSET not in got and "subscriber_note" not in tool_names(source(user)), (config, user, got)
+            assert N.TOOLSET not in got and not {"subscriber_note", "owner_report"} & tool_names(source(user)), (config, user, got)
             with Turn(user):
                 assert N.prompt_part() is None, config
                 assert "error" in call(action="read"), config
+                assert "error" in report("x"), config
     # Byte for byte the same toolsets as with the limited-users layer alone.
     write(FULL_ACCESS)
     base = {u: toolsets(source(u)) for u in (OWNER, A)}
@@ -114,10 +120,11 @@ def check_tools() -> None:
     assert owner == [*owner_before, N.TOOLSET] and PRIVATE & set(owner) == PRIVATE & set(owner_before) != set(), owner
     assert short == [*short_before, N.TOOLSET] and not PRIVATE & set(short), short
     names = tool_names(source(A))
-    assert "subscriber_note" in names and not names & {"memory", "session_search", "terminal", "read_file", "write_file",
+    assert {"subscriber_note", "owner_report"} <= names and not names & {"memory", "session_search", "terminal", "read_file", "write_file",
                                                        "search_files", "execute_code"}, names
-    assert {"subscriber_note", "terminal", "read_file", "memory"} <= tool_names(source(OWNER)), "session_search: in the toolsets, behind tool_search"
+    assert {"subscriber_note", "owner_report", "terminal", "read_file", "memory"} <= tool_names(source(OWNER)), "session_search: in the toolsets, behind tool_search"
     with Turn(A):
+        assert L.tool_refusal("owner_report") is None and L.tool_refusal("send_message")
         assert L.tool_refusal("subscriber_note") is None and L.tool_refusal("memory") and L.tool_refusal("session_search")
     # Not a direct chat, no sender, or not a chat at all: no tool.
     for src in (source(A, chat_type="group"), source(None), source(A, Platform.API_SERVER)):
@@ -219,10 +226,64 @@ def check_prompt() -> None:
     assert "_subscriber_note()" in inspect.getsource(S.build_system_prompt_parts)
 
 
+def check_reports() -> None:
+    """PM-T7..T9: one file per report, hashed sender, no number; empty and over 2 KB refused; 5 an hour per person."""
+    import time
+    write(ON)
+    outbox, sent = HOME / "outbox" / "owner-reports", HOME / "outbox" / "owner-reports-sent"
+    with Turn(A):
+        set_session_vars(platform="whatsapp_cloud", chat_id=A, chat_type="dm", user_id=A, user_name=f"Dana\x07\n {A}")
+        assert report("Lead: Dana wants a 3 room flat. Next step: call")["sent"]
+    got = list(outbox.glob("*"))
+    assert len(got) == 1 and re.fullmatch(rf"\d{{8}}T\d{{6}}Z-{N.key('whatsapp_cloud', A)}-[0-9a-f]{{6}}\.json", got[0].name), got
+    raw = got[0].read_text()
+    body = json.loads(raw)
+    assert A not in raw and A not in got[0].name and body["from_name"] == "", body  # a name that holds the number is dropped
+    assert body["from_key"] == N.key("whatsapp_cloud", A) and body["channel"] == "whatsapp_cloud" and body["text"].startswith("Lead:")
+    assert oct(got[0].stat().st_mode & 0o777) == "0o600" and oct(outbox.stat().st_mode & 0o777) == "0o700"
+    with Turn(B):
+        set_session_vars(platform="whatsapp_cloud", chat_id=B, chat_type="dm", user_id=B, user_name="Bo\u202e\x1b[31m" + "b" * 200)
+        assert report("B report")["sent"]
+        name = [json.loads(p.read_text()) for p in outbox.glob(f"*{N.key('whatsapp_cloud', B)}*")][0]["from_name"]
+        assert len(name) == 80 and name.startswith("Bo[31m") and "\x1b" not in name and "\u202e" not in name, name
+        # PM-T8: empty and over 2 KB are refused and nothing is written.
+        for bad in ("", "   \n", "x" * (N.REPORT_MAX_BYTES + 1), "\u00e9" * (N.REPORT_MAX_BYTES // 2 + 1), None, 5):
+            assert "error" in report(bad), bad
+        assert len(list(outbox.glob("*"))) == 2
+        assert report("y" * N.REPORT_MAX_BYTES)["sent"], "exactly 2 KB is fine"
+    # PM-T9: the 6th report of one person within an hour is refused, also when the collector took the others.
+    with Turn(A):
+        for _ in range(4):
+            assert report("again")["sent"]
+        for p in outbox.glob(f"*{N.key('whatsapp_cloud', A)}*"):
+            p.unlink()  # forwarded
+        got = report("sixth")
+        assert "error" in got and "5 reports" in got["error"], got
+        assert not list(outbox.glob(f"*{N.key('whatsapp_cloud', A)}*"))
+        ledger = sent / f"{N.key('whatsapp_cloud', A)}.json"
+        ledger.write_text(json.dumps([time.time() - 3601] * 5))
+        assert report("an hour later")["sent"]
+    # The outbox holds at most 50 unsent reports in all.
+    for i in range(N.OUTBOX_MAX - len(list(outbox.glob("*.json")))):
+        (outbox / f"old-{i}.json").write_text("{}")
+    with Turn(OWNER):
+        assert "error" in report("full") and len(list(outbox.glob("*.json"))) == N.OUTBOX_MAX
+    for p in outbox.glob("old-*"):
+        p.unlink()
+    with Turn(OWNER):
+        assert report("owner can report too")["sent"]
+    # Not a direct chat, no sender, someone else's turn: refused.
+    for turn in (Turn(None), Turn(A, chat_type="group"), Turn(A, actor=B)):
+        with turn:
+            assert "error" in report("x")
+    assert not list(outbox.glob("*.part")) and not any(n in p.read_text() for p in outbox.glob("*") for n in (A, B, OWNER))
+
+
 check_off()
 check_tools()
 check_two()
 check_identity()
 check_owner()
 check_prompt()
+check_reports()
 print("check: ok")

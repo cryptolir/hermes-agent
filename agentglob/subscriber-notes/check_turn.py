@@ -122,6 +122,11 @@ async def checks() -> None:
     names, system, seen = await turn(A, call({"action": "write", "content": "A-SECRET likes blue"}))
     assert "subscriber_note" in names and not names & PRIVATE, names
     assert '\\"saved\\": true' in seen, [m for c in model_calls for m in c["messages"] if m["role"] == "tool"]
+    # PM-T7 through the gateway: a subscriber's report lands in the outbox, hashed, with no number.
+    names, _, seen = await turn(A, f"CALL owner_report {json.dumps({'text': 'Lead A: wants a flat'})}")
+    assert "owner_report" in names and '\\"sent\\": true' in seen, seen[-2000:]
+    reports = list((HOME / "outbox" / "owner-reports").glob("*.json"))
+    assert len(reports) == 1 and "Lead A" in reports[0].read_text() and A not in reports[0].read_text() + reports[0].name, reports
     names, _, _ = await turn(OWNER, "hello")
     assert {"subscriber_note", "terminal", "read_file", "memory"} <= names, names
     # PM-T1 and PM-T2: B names A in the text and as person; nothing of A comes back.
@@ -154,14 +159,14 @@ async def checks() -> None:
     log += pathlib.Path("/tmp/notes-gateway.out").read_text(errors="replace")
     assert "subscriber_note: wrote" in log, "the write is logged"
     for line in log.splitlines():
-        assert "subscriber_note" not in line or not any(n in line for n in (A, B, OWNER)), line
+        assert not ("subscriber_note" in line or "owner_report" in line) or not any(n in line for n in (A, B, OWNER)), line
     # PM-T5: switch off (config is read again): no tool, no prompt section, notes stay on disk untouched.
     (HOME / "config.yaml").write_text((HOME / "config.yaml").read_text().replace("  subscriber_notes: true\n", ""))
     await asyncio.sleep(1.5)
     for user in (A, B, OWNER):
         await new(user)
         names, system, _ = await turn(user, "hi off")
-        assert "subscriber_note" not in names and HEADING not in system and "A-SECRET" not in system, (user, names)
+        assert not {"subscriber_note", "owner_report"} & names and HEADING not in system and "A-SECRET" not in system, (user, names)
     assert {p.name: p.read_text() for p in (HOME / "subscribers").iterdir()} == notes
 
 

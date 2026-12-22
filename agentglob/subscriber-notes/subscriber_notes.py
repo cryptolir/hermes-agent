@@ -6,28 +6,40 @@ config.yaml:
       subscriber_notes: true
 
 Off or missing: nothing changes (no tool, no prompt text). On: in a direct chat, the tool ``subscriber_note``
-reads or replaces the note of the person who wrote, and that note is put in the prompt of their chat. The
+reads or replaces the note of the person who wrote, and that note is put in the prompt of their chat. The tool
+``owner_report`` leaves a short report for the owner in an outbox folder, which a job on the host forwards. The
 person is the sender id the channel adapter gives the gateway (on WhatsApp Cloud the number in Meta's signed
 webhook), never a name in the text. Only someone in ``gateway.full_access_users`` for that channel may name
 another person. Log lines here carry the file key, never a number.
 """
 import hashlib
+import json
 import logging
 import os
 import re
+import secrets
 import tempfile
+import threading
+import time
+import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
 TOOL = "subscriber_note"
+REPORT_TOOL = "owner_report"
+REPORT_MAX_BYTES = 2048
+REPORTS_PER_HOUR = 5
+OUTBOX_MAX = 50
 TOOLSET = "subscriber_notes"
 MAX_BYTES = 4096
 HEADING = "## What you know about this person"
 NOT_CHATS = frozenset({"api_server", "cron", "local", "cli"})
 _cache: dict[str, tuple[Any, bool]] = {}
 _warned: set[str] = set()
+_report_lock = threading.Lock()
 
 SCHEMA = {
     "name": TOOL,
@@ -45,6 +57,19 @@ SCHEMA = {
             "person": {"type": "string", "description": "Owner only: the number of the person whose note this is."},
         },
         "required": ["action"],
+    },
+}
+
+
+REPORT_SCHEMA = {
+    "name": REPORT_TOOL,
+    "description": (
+        "Send a short report to the owner. Use it at the end of each onboarding stage. The subscriber never sees it. "
+        f"At most {REPORT_MAX_BYTES} bytes; at most {REPORTS_PER_HOUR} reports per person an hour."),
+    "parameters": {
+        "type": "object",
+        "properties": {"text": {"type": "string", "description": "The report: who this is, what they want, the next step."}},
+        "required": ["text"],
     },
 }
 
@@ -111,7 +136,7 @@ def with_toolset(source: Any, toolsets: list) -> list:
 
 def tool_names() -> set[str]:
     """Added to the short list of a limited person, so they can keep their own note."""
-    return {TOOL} if enabled() else set()
+    return {TOOL, REPORT_TOOL} if enabled() else set()
 
 
 def current() -> Optional[tuple[str, str]]:
@@ -149,7 +174,12 @@ def _write_note(channel: str, user: str, content: str) -> None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".note-")
+    _atomic(path, content)
+
+
+def _atomic(path: Path, content: str) -> None:
+    """Whole or not at all: a temp file (mode 0600, not *.json) in the same folder, then a rename."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".part")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
@@ -198,6 +228,66 @@ def run(args: dict) -> str:
     _write_note(channel, target, content)
     logger.info("subscriber_note: wrote %d bytes to %s", size, key(channel, target))
     return tool_result(saved=True, bytes=size, person=target if other else "you")
+
+
+def _display_name(user: str) -> str:
+    """The name the person chose on the channel: display only. Never the number."""
+    from gateway.session_context import bound_session_env
+    name = "".join(c for c in bound_session_env("HERMES_SESSION_USER_NAME") if not unicodedata.category(c).startswith("C"))
+    name = " ".join(name.split())[:80]
+    return "" if user in re.sub(r"\D", "", name) or user in name else name
+
+
+def _outbox() -> Path:
+    from hermes_constants import get_hermes_home
+    return Path(get_hermes_home(), "outbox", "owner-reports")
+
+
+def _sent_recently(path: Path, now: float) -> list[float]:
+    try:
+        stamps = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    return [t for t in stamps if isinstance(t, (int, float)) and now - 3600 < t <= now] if isinstance(stamps, list) else []
+
+
+def report(args: dict) -> str:
+    """One file per report in the outbox. The collector forwards ``*.json`` and deletes a file only after that."""
+    from tools.registry import tool_error, tool_result
+    if not enabled():
+        return tool_error("Reports are off for this Agent.")
+    who = current()
+    if who is None:
+        return tool_error("Reports only work in a direct chat with a known sender.")
+    channel, user = who
+    text = (args if isinstance(args, dict) else {}).get("text")
+    if not isinstance(text, str) or not text.strip():
+        return tool_error("text is empty. Nothing was sent.")
+    size = len(text.encode("utf-8"))
+    if size > REPORT_MAX_BYTES:
+        return tool_error(f"The report is {size} bytes; at most {REPORT_MAX_BYTES}. Nothing was sent. Shorten it and send again.")
+    from_key = key(channel, user)
+    outbox = _outbox()
+    # When this person reported, kept outside the outbox: the collector deletes what it forwarded.
+    ledger = outbox.with_name("owner-reports-sent") / f"{from_key}.json"
+    with _report_lock:
+        now = time.time()
+        recent = _sent_recently(ledger, now)
+        if len(recent) >= REPORTS_PER_HOUR:
+            return tool_error(f"At most {REPORTS_PER_HOUR} reports per person an hour. Nothing was sent; send it later.")
+        if outbox.is_dir() and sum(1 for _ in outbox.glob("*.json")) >= OUTBOX_MAX:
+            logger.error("owner_report: the outbox holds %d reports; is the collector running?", OUTBOX_MAX)
+            return tool_error("The owner's outbox is full. Nothing was sent; send it later.")
+        at = datetime.fromtimestamp(now, timezone.utc)
+        body = {"at": at.isoformat(timespec="seconds").replace("+00:00", "Z"), "channel": channel, "from_key": from_key,
+                "from_name": _display_name(user), "text": text}
+        outbox.mkdir(mode=0o700, parents=True, exist_ok=True)
+        name = f"{at.strftime('%Y%m%dT%H%M%SZ')}-{from_key}-{secrets.token_hex(3)}.json"
+        _atomic(outbox / name, json.dumps(body, ensure_ascii=False))
+        ledger.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _atomic(ledger, json.dumps([*recent, now]))
+    logger.info("owner_report: %s left a report of %d bytes", from_key, size)
+    return tool_result(sent=True, note="The owner gets it soon. Do not tell the person what it says.")
 
 
 def prompt_part() -> Optional[str]:
