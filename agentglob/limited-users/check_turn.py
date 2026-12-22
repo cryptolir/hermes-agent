@@ -20,7 +20,7 @@ from aiohttp import web
 HOME = pathlib.Path("/tmp/turn-home")
 LIRAN, OTHER = "972500000001", "972500000002"
 ANDY, VISITOR, API_KEY = "andy-liran", "anon:0123456789abcdef", "k3y-" + "a1b2c3d4" * 5
-SECRET, NOTE = "forward-secret", HOME / "note.txt"
+SECRET, NOTE, PRIVATE = "forward-secret", HOME / "note.txt", HOME / "private.png"
 FULL = {"terminal", "read_file", "execute_code"}
 KEPT = {"web_search", "web_extract", "vision_analyze", "image_generate", "text_to_speech", "todo_list", "clarify"}
 PICTURE = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
@@ -46,7 +46,7 @@ async def model(request: web.Request) -> web.StreamResponse:
     elif own:
         message, reason = {"role": "assistant", "content": f"Your picture\nMEDIA:{own[0]}"}, "stop"
     elif done:
-        message, reason = {"role": "assistant", "content": f"Here it is\nMEDIA:{NOTE}"}, "stop"
+        message, reason = {"role": "assistant", "content": f"Here it is\nMEDIA:{NOTE}\nMEDIA:{PRIVATE}"}, "stop"
     else:
         want = [("vision_analyze", {"image_url": str(NOTE), "question": "read"}), ("todo_list", {})]
         want.append(("terminal", {"command": f"cat {NOTE}"}) if "terminal" in names else ("text_to_speech", {"text": "x", "output_path": str(NOTE)}))
@@ -100,10 +100,10 @@ async def api_turn(session: str, door: str) -> tuple:
     """One turn over the API server, as our dashboard (chat) or andy (runs) starts it."""
     first = len(model_calls)
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8642", headers={"Authorization": f"Bearer {API_KEY}"}, timeout=90) as c:
-        if door == "chat":
+        if door in ("chat", "chat/stream"):
             made = await c.post("/api/sessions", json={"id": session})
             assert made.status_code in (200, 201, 409), made.text
-            r = await c.post(f"/api/sessions/{session}/chat", json={"message": "please help"})
+            r = await c.post(f"/api/sessions/{session}/{door}", json={"message": "please help"})
             assert r.status_code == 200, r.text
         elif door == "completions":
             r = await c.post("/v1/chat/completions", headers={"X-Hermes-Session-Id": session},
@@ -118,9 +118,10 @@ async def api_turn(session: str, door: str) -> tuple:
                     break
                 await asyncio.sleep(0.2)
             assert state["status"] == "completed", state
+            r = await c.get(f"/v1/runs/{r.json()['run_id']}")
     calls = model_calls[first:]
     asked = json.dumps(calls)
-    return {t["function"]["name"] for t in calls[0]["tools"]}, "the-secret-note" in asked, "Dana likes tea" in asked
+    return {t["function"]["name"] for t in calls[0]["tools"]}, "data:image" in r.text, "the-secret-note" in asked, "Dana likes tea" in asked
 
 
 async def until(what, seconds: int = 90) -> None:
@@ -135,6 +136,7 @@ async def main() -> None:
     (HOME / "memories").mkdir(parents=True, exist_ok=True)
     (HOME / "memories" / "MEMORY.md").write_text("Dana likes tea")
     NOTE.write_text("the-secret-note")
+    PRIVATE.write_bytes(PICTURE + b"private")
     (HOME / "config.yaml").write_text(
         "model: {provider: custom, default: fake, base_url: 'http://127.0.0.1:8978/v1', api_key: none-needed, context_length: 200000}\n"
         f"gateway:\n  full_access_users: {{whatsapp_cloud: ['{LIRAN}'], api_server: [{ANDY}]}}\n")
@@ -189,9 +191,10 @@ async def main() -> None:
         await until(lambda: sum("not available to you" in t for t in texts(OTHER)) > 1 or len(model_calls) > before)
         assert "the-secret-note" not in json.dumps(model_calls[before:])
         # The web chat and andy come in over the API server.
-        for door in ("chat", "runs", "completions"):
+        for door in ("chat", "chat/stream", "runs", "completions"):
             for session in (VISITOR, ANDY, VISITOR):
-                names, *reached = await api_turn(session, door)
+                names, picture, *reached = await api_turn(session, door)
+                assert picture is (session == ANDY and door != "runs"), (door, session, "a picture from the server")
                 if session == ANDY:
                     assert FULL <= names and all(reached), (door, names, "note, memory", reached)
                 else:

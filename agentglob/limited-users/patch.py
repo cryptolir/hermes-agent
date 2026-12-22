@@ -64,7 +64,25 @@ change("gateway/platforms/api_server.py", (
     "            with self._profile_scope(request_profile):\n",
     "        def _run():\n            from gateway import limited_users\n"
     "            from gateway.session_context import clear_session_vars\n"
-    "            with self._profile_scope(request_profile), limited_users.api_turn(session_id):\n"))
+    "            with self._profile_scope(request_profile), limited_users.api_turn(session_id):\n"), (
+    # MEDIA:<path> in the answer becomes the picture itself, after the turn. No session: nothing is shown.
+    "def _resolve_media_to_data_urls(text: str) -> str:\n",
+    "def _resolve_media_to_data_urls(text: str, session_id: Any = None) -> str:\n"), (
+    "        safe_path = validate_media_delivery_path(path_str)\n",
+    "        from gateway import limited_users\n"
+    "        with limited_users.api_turn(session_id):\n"
+    "            safe_path = validate_media_delivery_path(path_str)\n"), (
+    '            result.get("final_response", "") if is_dict else "")\n        headers =',
+    '            result.get("final_response", "") if is_dict else "", session_id)\n        headers ='), (
+    '_resolve_media_to_data_urls(result.get("final_response", "") if is_dict else "")\n                effective',
+    '_resolve_media_to_data_urls(result.get("final_response", "") if is_dict else "", session_id)\n                effective'))
+change("gateway/platforms/api_server_openai_routes.py", (
+    '        final_response = _resolve_media_to_data_urls(result.get("final_response") or "")\n',
+    '        final_response = _resolve_media_to_data_urls(result.get("final_response") or "", session_id)\n'), (
+    '                fallback_text = _resolve_media_to_data_urls(result.get("final_response") or "")\n',
+    '                fallback_text = _resolve_media_to_data_urls(result.get("final_response") or "", session_id)\n'), (
+    '_resolve_media_to_data_urls(result.get("final_response", ""))\n',
+    '_resolve_media_to_data_urls(result.get("final_response", ""), session_id)\n'))
 change("gateway/platforms/api_server_runs.py", (
     "    resets: list[tuple[Any, Callable]] = []\n    with self._profile_scope(run.request_profile):\n",
     "    resets: list[tuple[Any, Callable]] = []\n    from gateway import limited_users\n"

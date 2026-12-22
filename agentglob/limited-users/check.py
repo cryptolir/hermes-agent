@@ -312,6 +312,28 @@ def check_api() -> None:
             asyncio.run(chat(ANDY, VISITOR))
             assert {s[2] for s in seen} == {limited}, (text, seen)
     write(SET)
+    # Pictures in an answer, resolved after the turn: only what this session made itself, by either way in.
+    folder = HOME / "cache" / "images"
+    folder.mkdir(parents=True, exist_ok=True)
+    made, theirs = folder / "made.png", folder / "someone.png"
+    for f in (made, theirs):
+        f.write_bytes(b"x")
+    shown = lambda f, sid: "data:image" in api_server._resolve_media_to_data_urls(f"Here\nMEDIA:{f}", sid)
+    for way in ("own", "queue"):
+        L._files.clear()
+        if way == "own":
+            with L.api_turn(VISITOR):
+                L.note_result("image_generate", json.dumps({"image": str(made)}))
+        else:
+            L.enter(runner, source("api", Platform.API_SERVER, chat=VISITOR))
+            L.note_result("image_generate", json.dumps({"image": str(made)}))
+            L._now.set((False, ""))
+        assert shown(made, VISITOR) and not shown(theirs, VISITOR), way
+        assert not shown(made, "anon:someone-else-00001") and not shown(made, None) and shown(theirs, ANDY)
+        assert not L.limited_now()
+    write(None)
+    assert shown(theirs, VISITOR) and shown(theirs, None), "unset must change nothing"
+    write(SET)
     # Files in a reply: a session nobody saw since the start is a visitor's.
     L._sessions.clear()
     assert L.delivery_refused("/etc/passwd", "agent:main:api_server:dm:x")

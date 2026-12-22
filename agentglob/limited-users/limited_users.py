@@ -158,6 +158,8 @@ def enter(runner: Any, source: Any, event: Any = None) -> bool:
         key = str(runner._session_key_for_source(source))
     except Exception:
         logger.debug("no session key for this message", exc_info=True)
+    if _channel(source) == API:  # one name for the session in every way in, so its own pictures are found again
+        key = _api_key(getattr(source, "chat_id", None))
     _now.set((limited, key))
     if key:
         _keep(_sessions, key, limited)
@@ -166,11 +168,15 @@ def enter(runner: Any, source: Any, event: Any = None) -> bool:
     return limited
 
 
+def _api_key(session_id: Any) -> str:
+    return f"{API}:{session_id or ''}"
+
+
 @contextmanager
 def api_turn(session_id: Any) -> Iterator[bool]:
-    """Bind the answer for one API turn and take it off again: these run on shared worker threads, which keep what
-    was set in them for the next caller."""
-    limited, key = api_limited(session_id), f"{API}:{session_id or ''}"
+    """Bind the answer for one API turn, or for the pictures in its answer, and take it off again: these run on
+    shared worker threads, which keep what was set in them for the next caller."""
+    limited, key = api_limited(session_id), _api_key(session_id)
     _keep(_sessions, key, limited)
     token = _now.set((limited, key))
     try:

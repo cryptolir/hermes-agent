@@ -32,6 +32,7 @@ What else is closed for someone on the short list:
 | Commands, also quick, plugin and skill commands | only `/help /whoami /new /stop /status /start` |
 | `MEDIA:/path` or a bare path in a reply | only files they sent, or that image or voice tools made in that chat |
 | A path or `file://` given to a tool | the same; `text_to_speech` can't choose where it writes |
+| The same in an answer over the API, where Hermes puts the picture itself in the text | the same |
 | Addresses inside the server | always refused, also with `security.allow_private_urls` |
 | Tools from MCP, plugins, connectors, a memory provider | refused by name at the one place every call passes |
 | Approvals, confirmations and pickers in a shared group | only full access people can answer |
@@ -40,6 +41,6 @@ What else is closed for someone on the short list:
 Not covered: `SOUL.md` and the other instruction files are still in everyone's prompt, so keep private things out of them.
 In a group, everyone sees the answer to a question of someone with full access.
 
-`patch.py` puts `limited_users.py` in and calls it from eleven files. The build stops when upstream moved one of them.
+`patch.py` puts `limited_users.py` in and calls it from twelve files. The build stops when upstream moved one of them.
 `check.sh` runs two checks with no network: each rule on its own, and real turns of two
 people, a web chat visitor and andy through the real gateway with a fake model.
