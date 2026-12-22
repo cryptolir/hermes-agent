@@ -1,0 +1,155 @@
+"""Puts limited_users.py into Hermes and calls it. Stops the build when upstream moved a line it needs."""
+import pathlib
+import py_compile
+import shutil
+import sys
+
+ROOT = pathlib.Path(sys.argv[1])
+
+
+def change(place: str, *pairs: tuple[str, str], end: str = "") -> None:
+    path = ROOT / place
+    text = path.read_text()
+    for old, new in pairs:
+        if text.count(old) != 1:
+            sys.exit(f"patch: {place} no longer has this line exactly once: {old.strip().splitlines()[0]}")
+        text = text.replace(old, new)
+    path.write_text(text + end)
+    py_compile.compile(str(path), doraise=True)
+
+
+def needs(place: str, *lines: str) -> None:
+    text = (ROOT / place).read_text()
+    for line in lines:
+        if text.count(line) != 1:
+            sys.exit(f"patch: {place} no longer has: {line}")
+
+
+shutil.copy(pathlib.Path(__file__).with_name("limited_users.py"), ROOT / "gateway/limited_users.py")
+py_compile.compile(str(ROOT / "gateway/limited_users.py"), doraise=True)
+
+# Every message of every channel, also the ones the durable queue runs later.
+change("gateway/run_inbound.py", (
+    "        event, source, is_internal = _admitted\n        if not is_internal:\n",
+    "        event, source, is_internal = _admitted\n"
+    "        from gateway import limited_users\n"
+    "        limited_users.enter(self, source, event)\n"
+    "        if not is_internal and (_refused := limited_users.command_refusal(event)) is not None:\n"
+    "            return _refused\n"
+    "        if not is_internal:\n"))
+
+# The tools of a turn, a background turn and the review after a turn.
+change("gateway/run_turn.py", (
+    '        disabled = parse_config_string_list((user_config.get("agent") or {}).get("disabled_toolsets")) or None\n'
+    "        return enabled, disabled\n",
+    '        disabled = parse_config_string_list((user_config.get("agent") or {}).get("disabled_toolsets")) or None\n'
+    "        from gateway import limited_users\n"
+    "        return limited_users.turn_toolsets(self, source, enabled), disabled\n"))
+
+# The one place every tool call goes through.
+change("agent/tool_executor.py", (
+    '    block_message, block_error_type = hosted_tool_refusal(ref.name), "hosted_tool_refused"\n',
+    "    from gateway import limited_users\n"
+    '    block_message, block_error_type = hosted_tool_refusal(ref.name), "hosted_tool_refused"\n'
+    "    if block_message is None:\n"
+    '        block_message, block_error_type = limited_users.call_refusal(ref.name, ref.args), "limited_user"\n'), (
+    "            return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args))\n"
+    "        finally:\n"
+    "            state.data_use = frozenset(data_use)\n",
+    "            return limited_users.note_result(\n"
+    "                ref.name, _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args)))\n"
+    "        finally:\n"
+    "            state.data_use = frozenset(data_use)\n"))
+
+# Tools and features added in other ways (MCP, plugins, connectors, memory, skills, @file).
+needs("tools/hosted_tool_policy.py", "def hosted_tool_refusal(tool_name: str) -> Optional[str]:",
+      "def host_feature_enabled(feature: str) -> bool:", "def host_feature_refusal(feature: str, what: str) -> Optional[str]:")
+change("tools/hosted_tool_policy.py", end='''
+
+_agentglob_tool, _agentglob_enabled, _agentglob_feature = hosted_tool_refusal, host_feature_enabled, host_feature_refusal
+
+
+def hosted_tool_refusal(tool_name: str) -> Optional[str]:
+    from gateway.limited_users import tool_refusal
+    return _agentglob_tool(tool_name) or tool_refusal(tool_name)
+
+
+def host_feature_enabled(feature: str) -> bool:
+    from gateway.limited_users import feature_off
+    return _agentglob_enabled(feature) and not feature_off(feature)
+
+
+def host_feature_refusal(feature: str, what: str) -> Optional[str]:
+    from gateway.limited_users import feature_off
+    return f"{what} is not available to you here." if feature_off(feature) else _agentglob_feature(feature, what)
+''')
+
+# The short list is shown as it is: Hermes keeps rarely used tools behind a search tool, which is not on the list.
+needs("model_tools.py", "def get_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,")
+change("model_tools.py", end='''
+
+_agentglob_definitions = get_tool_definitions
+
+
+def get_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,
+                         quiet_mode: bool = False, skip_tool_search_assembly: bool = False) -> list[dict[str, Any]]:
+    from gateway.limited_users import limited_now
+    return _agentglob_definitions(enabled_toolsets, disabled_toolsets, quiet_mode, skip_tool_search_assembly or limited_now())
+''')
+
+# The prompt lists the Agent's home chats by name and id: whose they are is nobody else's business.
+change("gateway/session.py", (
+    "home_channels={p: home for p in connected if (home := config.get_home_channel(p))},",
+    "home_channels={p: home for p in connected if (home := config.get_home_channel(p)) and not limited_now()},"), (
+    '    actor = event if getattr(event, "user_id", None) is not None else source\n    context = SessionContext(\n',
+    '    actor = event if getattr(event, "user_id", None) is not None else source\n'
+    "    from gateway.limited_users import limited_now\n    context = SessionContext(\n"))
+
+# Files in a reply.
+change("gateway/platforms/base.py", (
+    '    if not host_feature_enabled("media_delivery") or not (candidate := _normalize_media_tag_path(path)):\n'
+    "        return None\n",
+    '    if not host_feature_enabled("media_delivery") or not (candidate := _normalize_media_tag_path(path)):\n'
+    "        return None\n"
+    "    from gateway.limited_users import delivery_refused\n"
+    "    if delivery_refused(candidate, session_key):\n"
+    "        return None\n"), (
+    # Buttons only see their adapter's settings, so the channel goes in there.
+    "        self.config = config\n        self.platform = platform\n        self._message_handler: Optional[MessageHandler] = None\n",
+    "        self.config = config\n        self.platform = platform\n"
+    '        if isinstance(getattr(config, "extra", None), dict):\n'
+    '            config.extra["_agentglob_channel"] = platform.value\n'
+    "        self._message_handler: Optional[MessageHandler] = None\n"))
+
+# Addresses inside the server, also when the Agent's config opens them.
+needs("tools/url_safety.py", "def _global_allow_private_urls() -> bool:")
+change("tools/url_safety.py", end='''
+
+_agentglob_allow_private = _global_allow_private_urls
+
+
+def _global_allow_private_urls() -> bool:
+    from gateway.limited_users import limited_now
+    return not limited_now() and _agentglob_allow_private()
+''')
+
+# Commands, approval buttons, confirmations and pickers.
+needs("gateway/slash_access.py", "def policy_for_source(gateway_config: Any, source: Any) -> SlashAccessPolicy:",
+      "def policy_for_chat_type(extra: Any, chat_type: Any) -> SlashAccessPolicy:")
+change("gateway/slash_access.py", end='''
+
+_agentglob_source, _agentglob_chat_type = policy_for_source, policy_for_chat_type
+
+
+def policy_for_source(gateway_config: Any, source: Any) -> SlashAccessPolicy:
+    from gateway.limited_users import _channel, slash_policy
+    return (slash_policy(_channel(source)) if source is not None else None) or _agentglob_source(gateway_config, source)
+
+
+def policy_for_chat_type(extra: Any, chat_type: Any) -> SlashAccessPolicy:
+    """The adapters' buttons come here with their settings only; the adapter put its channel in them."""
+    from gateway.limited_users import slash_policy
+    channel = extra.get("_agentglob_channel", "") if isinstance(extra, dict) else ""
+    return slash_policy(str(channel)) or _agentglob_chat_type(extra, chat_type)
+''')
+print("patch: ok")

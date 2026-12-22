@@ -34,9 +34,12 @@ trap 'rm -f "$ROOT/install-stamp.json"' EXIT
 echo "Building hermes-agent:$TAG from $SHA ($PIN)"
 docker build -t "hermes-agent:$TAG-upstream" .
 # Our WhatsApp changes (whatsapp-router/README.md). Nothing is pushed unless its check passes.
-docker build --build-arg "BASE=hermes-agent:$TAG-upstream" -t "hermes-agent:$TAG" agentglob/whatsapp-router
+docker build --build-arg "BASE=hermes-agent:$TAG-upstream" -t "hermes-agent:$TAG-whatsapp" agentglob/whatsapp-router
+# Who may use all tools in a chat (limited-users/README.md).
+docker build --build-arg "BASE=hermes-agent:$TAG-whatsapp" -t "hermes-agent:$TAG" agentglob/limited-users
 agentglob/whatsapp-router/check.sh "hermes-agent:$TAG"
-docker rmi "hermes-agent:$TAG-upstream" >/dev/null
+agentglob/limited-users/check.sh "hermes-agent:$TAG"
+docker rmi "hermes-agent:$TAG-upstream" "hermes-agent:$TAG-whatsapp" >/dev/null
 
 if [ "$MODE" = "--local" ]; then
   echo "Built hermes-agent:$TAG locally (source $SHA); not pushed."

@@ -9,7 +9,8 @@ This branch (`agentglob-v2`) is the source of the Hermes release images
 Base: upstream tag **`v0.23.5`** = commit **`a428f5344f`** (released
 2026-11-28). Upstream's own `Dockerfile` builds the image. Builds after
 `hermes-v2026.12.8.1` add one layer with three small WhatsApp changes: the address it sends to, the contact for a person, and masked phone numbers in the log
-([`whatsapp-router/`](whatsapp-router/README.md)). Nothing else is patched.
+([`whatsapp-router/`](whatsapp-router/README.md)). Builds after `hermes-v2026.12.21.1` add a second layer: who may use all tools in a chat
+([`limited-users/`](limited-users/README.md)), off until an Agent's config sets it. Nothing else is patched.
 
 ## Why this tag (2026-12-08)
 
