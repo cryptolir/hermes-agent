@@ -33,12 +33,14 @@ py_compile.compile(str(ROOT / "gateway/subscriber_notes.py"), doraise=True)
 
 # The tool. Hermes imports every tools/*.py that calls registry.register at module level.
 needs("tools/registry.py", "def no_cache_check_fn(fn: Callable) -> Callable:", "def tool_error(message, **extra) -> str:")
-(ROOT / "tools/subscriber_note_tool.py").write_text('''"""subscriber_note: agentglob/subscriber-notes/README.md. Listed only when gateway.subscriber_notes is true."""
-from gateway.subscriber_notes import SCHEMA, TOOL, TOOLSET, enabled, run
+(ROOT / "tools/subscriber_note_tool.py").write_text('''"""subscriber_note and owner_report: agentglob/subscriber-notes/README.md. Listed only when gateway.subscriber_notes is true."""
+from gateway.subscriber_notes import REPORT_SCHEMA, REPORT_TOOL, SCHEMA, TOOL, TOOLSET, enabled, report, run
 from tools.registry import no_cache_check_fn, registry
 
 registry.register(name=TOOL, toolset=TOOLSET, schema=SCHEMA, check_fn=no_cache_check_fn(enabled),
                   handler=lambda args, **kw: run(args))
+registry.register(name=REPORT_TOOL, toolset=TOOLSET, schema=REPORT_SCHEMA, check_fn=enabled,
+                  handler=lambda args, **kw: report(args))
 ''')
 py_compile.compile(str(ROOT / "tools/subscriber_note_tool.py"), doraise=True)
 
@@ -46,7 +48,7 @@ py_compile.compile(str(ROOT / "tools/subscriber_note_tool.py"), doraise=True)
 needs("toolsets.py", "def _ts(description, tools=(), includes=(), **extra):", "TOOLSETS = {")
 change("toolsets.py", end='''
 
-TOOLSETS["subscriber_notes"] = _ts("The note about the person in this chat (gateway.subscriber_notes)", ["subscriber_note"])
+TOOLSETS["subscriber_notes"] = _ts("The note about the person in this chat (gateway.subscriber_notes)", ["subscriber_note", "owner_report"])
 ''')
 
 # In view like a core tool, not behind tool_search, unless tools.tool_search.defer names it.
@@ -57,7 +59,7 @@ _agentglob_deferrable = is_deferrable_tool_name
 
 
 def is_deferrable_tool_name(name: str, defer_tools: Optional[frozenset] = None) -> bool:
-    if name == "subscriber_note" and name not in (defer_tools or ()):
+    if name in ("subscriber_note", "owner_report") and name not in (defer_tools or ()):
         return False
     return _agentglob_deferrable(name, defer_tools)
 ''')
