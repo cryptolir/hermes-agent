@@ -6,7 +6,8 @@ config.yaml:
       full_access_users: {whatsapp_cloud: ["9725..."], telegram: ["123"]}
       limited_toolsets: [web, vision, image_gen, tts, todo, clarify]   # optional, this is the default
 
-Not set: nothing changes. Set but wrong or unreadable: nobody has full access. The API server, cron and the
+Not set: nothing changes. Set but wrong or unreadable: nobody has full access. Over the API server (the web chat,
+apps, andy) there is no person, so the session id is what has to be listed: api_server: ["andy-liran"]. Cron and the
 command line are not chats and keep what they have. Log lines here never carry an id.
 """
 import json
@@ -14,14 +15,16 @@ import logging
 import os
 import re
 from collections import OrderedDict
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Iterator, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TOOLSETS = ("web", "vision", "image_gen", "tts", "todo", "clarify")
-NOT_CHATS = frozenset({"api_server", "cron", "local", "cli"})
+NOT_CHATS = frozenset({"cron", "local", "cli"})
+API = "api_server"
 SAFE_COMMANDS = frozenset({"help", "whoami", "new", "stop", "status", "start"})
 # Features outside the tool list that would show or change what belongs to other chats.
 FEATURES_OFF = frozenset({
@@ -114,9 +117,18 @@ def _channel(source: Any) -> str:
     return str(getattr(platform, "value", platform) or "")
 
 
+def api_limited(session_id: Any) -> bool:
+    """A turn over the API server: full tools only for a session id that is listed, letter for letter. The caller
+    (our dashboard, andy) chooses the id; the dashboard never lets a visitor choose one."""
+    found = limits()
+    return found is not None and str(session_id or "") not in found.users.get(API, ())
+
+
 def is_limited(source: Any, runner: Any = None) -> bool:
     """Whether a turn for ``source`` gets the short list. A chat where several people share one session is
     limited for all of them: one turn there can hold messages of more than one person."""
+    if _channel(source) == API:
+        return api_limited(getattr(source, "chat_id", None))
     if _channel(source) in NOT_CHATS or (found := limits()) is None:
         return False
     user = str(getattr(source, "user_id", None) or "").strip().lstrip("+")
@@ -152,6 +164,23 @@ def enter(runner: Any, source: Any, event: Any = None) -> bool:
     if limited:
         _allow_files(key, getattr(event, "media_urls", None) or ())
     return limited
+
+
+@contextmanager
+def api_turn(session_id: Any) -> Iterator[bool]:
+    """Bind the answer for one API turn and take it off again: these run on shared worker threads, which keep what
+    was set in them for the next caller."""
+    limited, key = api_limited(session_id), f"{API}:{session_id or ''}"
+    _keep(_sessions, key, limited)
+    token = _now.set((limited, key))
+    try:
+        yield limited
+    finally:
+        _now.reset(token)
+
+
+def api_toolsets(enabled: list) -> list:
+    return sorted(set(enabled) & set((limits() or NOBODY).toolsets)) if limited_now() else enabled
 
 
 def limited_now() -> bool:
@@ -258,7 +287,7 @@ def command_refusal(event: Any) -> Optional[str]:
 
 def slash_policy(channel: str) -> Any:
     """Who may run commands and answer approvals and pickers; None when the setting is not set."""
-    if channel in NOT_CHATS or (found := limits()) is None:
+    if channel in NOT_CHATS or channel == API or (found := limits()) is None:
         return None
     from gateway.slash_access import SlashAccessPolicy
     return SlashAccessPolicy(True, found.users.get(channel, frozenset()), SAFE_COMMANDS)

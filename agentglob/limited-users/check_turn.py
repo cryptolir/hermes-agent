@@ -19,6 +19,7 @@ from aiohttp import web
 
 HOME = pathlib.Path("/tmp/turn-home")
 LIRAN, OTHER = "972500000001", "972500000002"
+ANDY, VISITOR, API_KEY = "andy-liran", "anon:0123456789abcdef", "k3y-" + "a1b2c3d4" * 5
 SECRET, NOTE = "forward-secret", HOME / "note.txt"
 FULL = {"terminal", "read_file", "execute_code"}
 KEPT = {"web_search", "web_extract", "vision_analyze", "image_generate", "text_to_speech", "todo_list", "clarify"}
@@ -95,6 +96,33 @@ def texts(user: str) -> list[str]:
     return [m["text"]["body"] for m in sent if m.get("to") == user and "text" in m]
 
 
+async def api_turn(session: str, door: str) -> tuple:
+    """One turn over the API server, as our dashboard (chat) or andy (runs) starts it."""
+    first = len(model_calls)
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8642", headers={"Authorization": f"Bearer {API_KEY}"}, timeout=90) as c:
+        if door == "chat":
+            made = await c.post("/api/sessions", json={"id": session})
+            assert made.status_code in (200, 201, 409), made.text
+            r = await c.post(f"/api/sessions/{session}/chat", json={"message": "please help"})
+            assert r.status_code == 200, r.text
+        elif door == "completions":
+            r = await c.post("/v1/chat/completions", headers={"X-Hermes-Session-Id": session},
+                             json={"model": "x", "messages": [{"role": "user", "content": "please help"}]})
+            assert r.status_code == 200, r.text
+        else:
+            r = await c.post("/v1/runs", json={"input": "please help", "session_id": session})
+            assert r.status_code in (200, 202), r.text
+            for _ in range(300):
+                state = (await c.get(f"/v1/runs/{r.json()['run_id']}")).json()
+                if state["status"] not in ("queued", "running", "started"):
+                    break
+                await asyncio.sleep(0.2)
+            assert state["status"] == "completed", state
+    calls = model_calls[first:]
+    asked = json.dumps(calls)
+    return {t["function"]["name"] for t in calls[0]["tools"]}, "the-secret-note" in asked, "Dana likes tea" in asked
+
+
 async def until(what, seconds: int = 90) -> None:
     for _ in range(seconds * 5):
         if what():
@@ -109,7 +137,7 @@ async def main() -> None:
     NOTE.write_text("the-secret-note")
     (HOME / "config.yaml").write_text(
         "model: {provider: custom, default: fake, base_url: 'http://127.0.0.1:8978/v1', api_key: none-needed, context_length: 200000}\n"
-        f"gateway:\n  full_access_users: {{whatsapp_cloud: ['{LIRAN}']}}\n")
+        f"gateway:\n  full_access_users: {{whatsapp_cloud: ['{LIRAN}'], api_server: [{ANDY}]}}\n")
     app = web.Application(client_max_size=20_000_000)
     app.router.add_post("/v1/chat/completions", model)
     app.router.add_route("*", "/{path:.*}", router)
@@ -119,6 +147,7 @@ async def main() -> None:
     env = {**os.environ, "HERMES_HOME": str(HOME), "WHATSAPP_CLOUD_GRAPH_BASE": "http://127.0.0.1:8978/r", "WHATSAPP_CLOUD_PHONE_NUMBER_ID": "15550001",
            "WHATSAPP_CLOUD_ACCESS_TOKEN": "t", "WHATSAPP_CLOUD_APP_SECRET": SECRET, "WHATSAPP_CLOUD_VERIFY_TOKEN": "v",
            "WHATSAPP_CLOUD_ALLOW_ALL_USERS": "true", "WHATSAPP_CLOUD_DM_POLICY": "open",
+           "API_SERVER_ENABLED": "true", "API_SERVER_KEY": API_KEY, "API_SERVER_PORT": "8642", "API_SERVER_HOST": "127.0.0.1",
            "WHATSAPP_CLOUD_HOME_CHANNEL": LIRAN, "WHATSAPP_CLOUD_HOME_CHANNEL_NAME": "home-of-liran"}
     log = open("/tmp/gateway.out", "wb")
     gateway = subprocess.Popen([sys.executable, "-m", "hermes_cli.main", "gateway", "run"], env=env, stdout=log, stderr=log, cwd="/opt/hermes")
@@ -159,6 +188,15 @@ async def main() -> None:
         await say(OTHER, "look at @file:note.txt", 11)
         await until(lambda: sum("not available to you" in t for t in texts(OTHER)) > 1 or len(model_calls) > before)
         assert "the-secret-note" not in json.dumps(model_calls[before:])
+        # The web chat and andy come in over the API server.
+        for door in ("chat", "runs", "completions"):
+            for session in (VISITOR, ANDY, VISITOR):
+                names, *reached = await api_turn(session, door)
+                if session == ANDY:
+                    assert FULL <= names and all(reached), (door, names, "note, memory", reached)
+                else:
+                    assert names <= KEPT and "todo_list" in names and not any(reached), (door, names, "note, memory", reached)
+        assert NOTE.read_text() == "the-secret-note", "text_to_speech wrote over a file"
         # A picture they send themselves still works, and can be sent back.
         files = len(uploads)
         await say(OTHER, "what is this", 12, picture=True)

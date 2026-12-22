@@ -20,8 +20,9 @@ from gateway.run import GatewayRunner  # noqa: E402
 from gateway.session import SessionSource  # noqa: E402
 
 LIRAN, OTHER = "111000111", "222000222"
+ANDY, VISITOR = "andy-liran", "anon:0123456789abcdef"
 SHORT = sorted(L.DEFAULT_TOOLSETS)
-SET = f"gateway:\n  full_access_users:\n    whatsapp_cloud: ['{LIRAN}']\n    telegram: [{LIRAN}]\n"
+SET = f"gateway:\n  full_access_users:\n    whatsapp_cloud: ['{LIRAN}']\n    telegram: [{LIRAN}]\n    api_server: [{ANDY}]\n"
 
 
 def write(text: str | None) -> None:
@@ -59,7 +60,15 @@ def check_who() -> None:
         # A narrower channel list is never widened.
         assert tools(source(OTHER, p), {"platform_toolsets": {p.value: ["web", "terminal"]}}) == ["web"]
     assert tools(source(LIRAN, Platform.SLACK)) == SHORT, "a channel that is not in the setting"
-    assert tools(source(OTHER, Platform.API_SERVER)) == before[Platform.API_SERVER]
+    # Over the API the session id counts (the queue puts it in chat_id), never who the caller says he is.
+    api = lambda sid: tools(source("api", Platform.API_SERVER, chat=sid))
+    assert api(ANDY) == before[Platform.API_SERVER]
+    for sid in (VISITOR, "member:a@b.c:1", "app:shop:9", "Andy-Liran", ANDY + ":x", "agent:main:" + ANDY, "+" + ANDY, " " + ANDY, LIRAN):
+        assert api(sid) == sorted(set(before[Platform.API_SERVER]) & set(SHORT)), sid
+    assert api(None) == api(VISITOR) == tools(source(LIRAN, Platform.API_SERVER))
+    write(SET.replace(f"    api_server: [{ANDY}]\n", ""))
+    assert api(ANDY) == api(VISITOR), "not listed"
+    write(SET)
     # A group: each person has their own session, unless the chat shares one.
     assert tools(source(LIRAN, chat_type="group", chat="-5")) == before[Platform.TELEGRAM]
     assert tools(source(OTHER, chat_type="group", chat="-5")) == SHORT
@@ -235,8 +244,82 @@ async def check_prompt() -> None:
     assert not await asyncio.to_thread(L.limited_now)
 
 
+def check_api() -> None:
+    """g. The turns the API server runs itself, on one shared worker thread and on two at a time."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import patch
+
+    import run_agent
+    from gateway.platforms import api_server, api_server_runs
+    from gateway.platforms.api_server import APIServerAdapter
+    seen, meet = [], None
+
+    class Agent:
+        def __init__(self, **kw):
+            self.made = L.limited_now()
+            self.toolsets, self.session_id = kw["enabled_toolsets"], kw["session_id"]
+
+        def run_conversation(self, **kw):
+            if meet:
+                meet.wait(20)
+            seen.append((self.session_id, self.made, L.limited_now(), L.tool_refusal("terminal") is not None,
+                         "terminal" in self.toolsets, L.tool_refusal("web_search") is None))
+            return {"final_response": "ok", "messages": []}
+
+        def __getattr__(self, name):
+            if name.startswith("__"):
+                raise AttributeError(name)
+            return None
+
+    adapter = APIServerAdapter(PlatformConfig(enabled=True, extra={"key": "k" * 40}))
+    adapter.gateway_runner = None
+    runtime = {"model": "fake", "provider": "custom", "api_key": "x", "base_url": "http://127.0.0.1:9/v1"}
+
+    def runs_turn(sid: str) -> None:
+        run = types.SimpleNamespace(session_id=sid, run_id="run_1", request_profile=None, approval_session_key="run_1", turn_author=None,
+                                    session_history_delivery="", user_message="hi", conversation_history=[], declared_selected=False,
+                                    agent_kwargs={"session_id": sid, "room_dispatch": None, "room_execution_policy": None})
+        agent = adapter._create_agent(**run.agent_kwargs)
+        api_server_runs._run_agent_sync(adapter, run, agent, lambda data: None, _api_server=api_server)
+
+    async def chat(*sids: str) -> None:
+        await asyncio.gather(*(adapter._run_agent(user_message="hi", conversation_history=[], session_id=sid) for sid in sids))
+
+    async def all_ways() -> None:
+        nonlocal meet
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(1))
+        for sid in (VISITOR, ANDY, VISITOR, ANDY):
+            await chat(sid)
+            assert not await loop.run_in_executor(None, L.limited_now), "left behind on the worker thread"
+            await loop.run_in_executor(None, runs_turn, sid)
+            assert not await loop.run_in_executor(None, L.limited_now), "left behind on the worker thread"
+        loop.set_default_executor(ThreadPoolExecutor(4))
+        meet = threading.Barrier(2)
+        await chat(VISITOR, ANDY)
+
+    want = {VISITOR: (True, True, True, False, True), ANDY: (False, False, False, True, True)}
+    with patch.object(run_agent, "AIAgent", Agent), patch("gateway.run._resolve_runtime_agent_kwargs", lambda *a, **k: dict(runtime)):
+        write(SET)
+        L._now.set((False, ""))
+        asyncio.run(all_ways())
+        assert len(seen) == 10 and all(tuple(got) == want[sid] for sid, *got in seen), seen
+        meet = None
+        for text, limited in ((None, False), ("gateway:\n  full_access_users: all\n", True)):
+            write(text)
+            seen.clear()
+            asyncio.run(chat(ANDY, VISITOR))
+            assert {s[2] for s in seen} == {limited}, (text, seen)
+    write(SET)
+    # Files in a reply: a session nobody saw since the start is a visitor's.
+    L._sessions.clear()
+    assert L.delivery_refused("/etc/passwd", "agent:main:api_server:dm:x")
+
+
 check_who()
 write(SET)
+check_api()
 asyncio.run(check_commands())
 check_files()
 check_calls()

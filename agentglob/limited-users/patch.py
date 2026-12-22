@@ -46,6 +46,30 @@ change("gateway/run_turn.py", (
     "        from gateway import limited_users\n"
     "        return limited_users.turn_toolsets(self, source, enabled), disabled\n"))
 
+# Turns over the API server: the web chat, apps with an App key, andy. The durable queue's turns come through
+# run_turn.py above; these are the ones the API server runs itself.
+change("gateway/platforms/api_server.py", (
+    "    def _create_agent(\n        self, ephemeral_system_prompt: Optional[str] = None, session_id: Optional[str] = None,\n",
+    "    def _create_agent(self, *, session_id: Optional[str] = None, **kwargs) -> Any:\n"
+    "        from gateway import limited_users\n"
+    "        with limited_users.api_turn(session_id):\n"
+    "            return self._agentglob_create_agent(session_id=session_id, **kwargs)\n\n"
+    "    def _agentglob_create_agent(\n        self, ephemeral_system_prompt: Optional[str] = None, session_id: Optional[str] = None,\n"), (
+    # After the room policy, so that one is cut too.
+    "            max_iterations = policy.max_iterations\n",
+    "            max_iterations = policy.max_iterations\n"
+    "        from gateway import limited_users\n"
+    "        enabled_toolsets = limited_users.api_toolsets(enabled_toolsets)\n"), (
+    "        def _run():\n            from gateway.session_context import clear_session_vars\n"
+    "            with self._profile_scope(request_profile):\n",
+    "        def _run():\n            from gateway import limited_users\n"
+    "            from gateway.session_context import clear_session_vars\n"
+    "            with self._profile_scope(request_profile), limited_users.api_turn(session_id):\n"))
+change("gateway/platforms/api_server_runs.py", (
+    "    resets: list[tuple[Any, Callable]] = []\n    with self._profile_scope(run.request_profile):\n",
+    "    resets: list[tuple[Any, Callable]] = []\n    from gateway import limited_users\n"
+    "    with self._profile_scope(run.request_profile), limited_users.api_turn(session_id):\n"))
+
 # The one place every tool call goes through.
 change("agent/tool_executor.py", (
     '    block_message, block_error_type = hosted_tool_refusal(ref.name), "hosted_tool_refused"\n',
