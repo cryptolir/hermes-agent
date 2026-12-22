@@ -36,10 +36,13 @@ docker build -t "hermes-agent:$TAG-upstream" .
 # Our WhatsApp changes (whatsapp-router/README.md). Nothing is pushed unless its check passes.
 docker build --build-arg "BASE=hermes-agent:$TAG-upstream" -t "hermes-agent:$TAG-whatsapp" agentglob/whatsapp-router
 # Who may use all tools in a chat (limited-users/README.md).
-docker build --build-arg "BASE=hermes-agent:$TAG-whatsapp" -t "hermes-agent:$TAG" agentglob/limited-users
+docker build --build-arg "BASE=hermes-agent:$TAG-whatsapp" -t "hermes-agent:$TAG-limited" agentglob/limited-users
+# A notes file per person in a chat, off until an Agent sets it (subscriber-notes/README.md).
+docker build --build-arg "BASE=hermes-agent:$TAG-limited" -t "hermes-agent:$TAG" agentglob/subscriber-notes
 agentglob/whatsapp-router/check.sh "hermes-agent:$TAG"
 agentglob/limited-users/check.sh "hermes-agent:$TAG"
-docker rmi "hermes-agent:$TAG-upstream" "hermes-agent:$TAG-whatsapp" >/dev/null
+agentglob/subscriber-notes/check.sh "hermes-agent:$TAG"
+docker rmi "hermes-agent:$TAG-upstream" "hermes-agent:$TAG-whatsapp" "hermes-agent:$TAG-limited" >/dev/null
 
 if [ "$MODE" = "--local" ]; then
   echo "Built hermes-agent:$TAG locally (source $SHA); not pushed."
