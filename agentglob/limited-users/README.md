@@ -1,0 +1,40 @@
+# Who may use all of Hermes' tools in a chat
+
+One Agent can talk to several people. Without this, everyone allowed to write to it can use everything it
+has: open its files and its database of all chats, read its mail, change tickets. This setting names the people who may;
+everyone else gets a short list of tools that reach nothing of anyone else's.
+
+```yaml
+gateway:
+  full_access_users:
+    whatsapp_cloud: ["<number, digits only>"]
+    telegram: ["<numeric id>"]
+  limited_toolsets: [web, vision, image_gen, tts, todo, clarify]   # optional, this is the default
+```
+
+- **Not set:** nothing changes.
+- **Set, but wrong or unreadable, or a channel that is not named, or no sender id:** the short list. The log says why, without ids.
+- `config.yaml` is read again when it changes, so it applies from the next message.
+- The API server, cron and the command line are not chats. They keep what they have.
+- **A chat where people share one session** (a Telegram thread, or `group_sessions_per_user: false`) gets the
+  short list for everyone, also for someone with full access: one turn there can hold messages of several people.
+- Put only tools that reach nothing private in `limited_toolsets`. `terminal`, `file`, `code_execution`, `session_search`,
+  `memory`, `skills`, `cronjob` and `delegation` each open other people's chats again.
+
+What else is closed for someone on the short list:
+
+| Way | Now |
+|---|---|
+| Commands, also quick, plugin and skill commands | only `/help /whoami /new /stop /status /start` |
+| `MEDIA:/path` or a bare path in a reply | only files they sent, or that image or voice tools made in that chat |
+| A path or `file://` given to a tool | the same; `text_to_speech` can't choose where it writes |
+| Addresses inside the server | always refused, also with `security.allow_private_urls` |
+| Tools from MCP, plugins, connectors, a memory provider | refused by name at the one place every call passes |
+| Approvals, confirmations and pickers in a shared group | only full access people can answer |
+| Memory, skills, home chats, `@file:` and the review after a turn | not in the prompt, not expanded, not run |
+
+Not covered: `SOUL.md` and the other instruction files are still in everyone's prompt, so keep private things out of them.
+In a group, everyone sees the answer to a question of someone with full access.
+
+`patch.py` puts `limited_users.py` in and calls it from nine files. The build stops when upstream moved one of them.
+`check.sh` runs two checks with no network: each rule on its own, and real turns of two people through the real gateway with a fake model.
