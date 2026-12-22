@@ -10,7 +10,7 @@ Base: upstream tag **`v0.23.5`** = commit **`a428f5344f`** (released
 2026-11-28). Upstream's own `Dockerfile` builds the image. Builds after
 `hermes-v2026.12.8.1` add one layer with three small WhatsApp changes: the address it sends to, the contact for a person, and masked phone numbers in the log
 ([`whatsapp-router/`](whatsapp-router/README.md)). Builds after `hermes-v2026.12.21.1` add a second layer: who may use all tools in a chat
-([`limited-users/`](limited-users/README.md)), off until an Agent's config sets it. Nothing else is patched.
+([`limited-users/`](limited-users/README.md)), off until an Agent's config sets it. Builds after `hermes-v2026.12.22.1` add a third layer: a notes file per person in a chat ([`subscriber-notes/`](subscriber-notes/README.md)), off until an Agent's config sets `gateway.subscriber_notes: true`. Nothing else is patched.
 
 ## Why this tag (2026-12-08)
 
@@ -34,3 +34,8 @@ It also closes GHSA-8hwc-9vw4-p6q9 (fixed in 0.21.1), which 0.20.4 has.
 
     agentglob/build-and-push.sh <tag>          # build + push to AR
     agentglob/build-and-push.sh <tag> --local  # build only, no push
+
+Each layer has a `check.sh` that build-and-push.sh runs on the built image before it pushes. The
+subscriber-notes checks can also run without a build, on an image that has the limited-users layer:
+
+    agentglob/subscriber-notes/check.sh --on hermes-agent:<tag>
