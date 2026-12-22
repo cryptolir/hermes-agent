@@ -35,7 +35,35 @@ command line):
   file tools.
 - The tool is shown directly, not behind `tool_search`, unless `tools.tool_search.defer` names it.
 
-Files: `<HERMES_HOME>/subscribers/<key>.md`, `key = sha256("<channel>:<sender id>")[:16]` in hex. The plan said
+## owner_report: a report for the owner
+
+The same switch also gives the tool `owner_report` (one argument, `text`), for a lead report at the end of each
+onboarding stage. The Agent often can't write to the owner itself (WhatsApp's 24 hour window, and a limited turn has
+no `send_message`), so the tool only leaves the report in an outbox folder; a job on the host forwards it.
+
+- In a direct chat with a known sender, for people on the short list and for owners alike. There is no person
+  argument: the sender is the one from `current()`, as for notes. The person never sees the report.
+- `text` must not be empty and is at most 2048 bytes UTF-8; anything else is refused and nothing is written.
+- At most 5 reports per person in a rolling hour (counted in `outbox/owner-reports-sent/<key>.json`, so it still
+  counts after the collector took the files), and at most 50 unsent reports in the outbox in all. Over that: refused
+  with a clear error, nothing written (a full outbox is also logged, as an error).
+
+Outbox: one file per report, `<HERMES_HOME>/outbox/owner-reports/<UTC yyyymmddTHHMMSSZ>-<key>-<6 hex>.json`,
+folder 0700, file 0600, written to a `.tmp-*.part` file first and then renamed, so a collector only ever sees whole
+`*.json` files:
+
+```json
+{"at": "2026-12-22T04:30:00Z", "channel": "whatsapp_cloud", "from_key": "<the same key as the note file>",
+ "from_name": "<the name the person chose on the channel, display only, at most 80 characters>", "text": "..."}
+```
+
+Never the number: `from_name` drops control characters, and is left empty when it holds the sender's id. The
+owner finds the person with `subscriber_note` and the key, or from the text. **A collector reads `*.json` only and
+deletes a file only after it was forwarded.**
+
+## Files
+
+Notes: `<HERMES_HOME>/subscribers/<key>.md`, `key = sha256("<channel>:<sender id>")[:16]` in hex. The plan said
 `sha256(user_id)[:16]`; the channel is added because ids of two channels can be the same digits (a Telegram id and a
 phone number), and a person on one channel must not get the note of someone on another. Files are written whole
 (temp file, then rename). Log lines carry the key, never a number.
@@ -47,6 +75,7 @@ phone number), and a person on one channel must not get the note of someone on a
 | PM-I3 subscribers have no memory, session_search, terminal, file tools | limited-users layer; this one adds only `subscriber_note` |
 | PM-I4 over-cap writes are refused, not cut | `run()` |
 | PM-I5 other Agents are unchanged | the switch is off unless `true` |
+| reports carry no number and have no person argument | `report()`: `current()`, `key()`, `_display_name()` |
 
 Not covered: notes are plain files in the Agent's folder, so a host backup or anyone with access to the host can read
 them, like the rest of the Agent's data. The tool's description shows `person` to everyone; it is refused for anyone
@@ -54,6 +83,6 @@ but an owner (a per-person tool list would break Hermes' cache of tool lists).
 
 `patch.py` puts `subscriber_notes.py` in, writes `tools/subscriber_note_tool.py`, and changes five upstream files. It sits on
 the limited-users layer and the build stops when upstream or that layer moved a line it needs.
-`check.sh` runs two checks with no network: each rule on its own (`check.py`), and real turns of three people through the
+`check.sh` runs two checks with no network: each rule on its own (`check.py`, PM-T1..T10), and real turns of three people through the
 real gateway with a fake model (`check_turn.py`). `check.sh --on <image with limited-users>` runs them in a throwaway
 container with `patch.py` applied, without building anything.
