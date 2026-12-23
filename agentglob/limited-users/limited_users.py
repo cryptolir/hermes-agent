@@ -201,7 +201,7 @@ def turn_toolsets(runner: Any, source: Any, enabled: list) -> list:
 
 
 def _tool_names() -> set[str]:
-    from toolsets import resolve_toolset, validate_toolset
+    from tools.toolsets import resolve_toolset, validate_toolset
     return {tool for name in (limits() or NOBODY).toolsets if validate_toolset(name)
             for tool in resolve_toolset(name, include_registry=False)}
 

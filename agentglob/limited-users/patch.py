@@ -97,16 +97,17 @@ change("agent/tool_executor.py", (
     '        block_message, block_error_type = limited_users.call_refusal(ref.name, ref.args), "limited_user"\n'), (
     "            return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args))\n"
     "        finally:\n"
-    "            state.data_use = frozenset(data_use)\n",
+    "            state.facts = facts()\n",
     "            return limited_users.note_result(\n"
     "                ref.name, _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args)))\n"
     "        finally:\n"
-    "            state.data_use = frozenset(data_use)\n"))
+    "            state.facts = facts()\n"))
 
-# Tools and features added in other ways (MCP, plugins, connectors, memory, skills, @file).
-needs("tools/hosted_tool_policy.py", "def hosted_tool_refusal(tool_name: str) -> Optional[str]:",
+# Tools and features added in other ways (MCP, plugins, connectors, memory, skills, @file). The code moved in
+# 1.0: the old file names only forward to the new ones, so the wrapper goes on the new file and both names get it.
+needs("tools/context.py", "def hosted_tool_refusal(tool_name: str) -> Optional[str]:",
       "def host_feature_enabled(feature: str) -> bool:", "def host_feature_refusal(feature: str, what: str) -> Optional[str]:")
-change("tools/hosted_tool_policy.py", end='''
+change("tools/context.py", end='''
 
 _agentglob_tool, _agentglob_enabled, _agentglob_feature = hosted_tool_refusal, host_feature_enabled, host_feature_refusal
 
@@ -127,8 +128,8 @@ def host_feature_refusal(feature: str, what: str) -> Optional[str]:
 ''')
 
 # The short list is shown as it is: Hermes keeps rarely used tools behind a search tool, which is not on the list.
-needs("model_tools.py", "def get_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,")
-change("model_tools.py", end='''
+needs("tools/schemas.py", "def get_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,")
+change("tools/schemas.py", end='''
 
 _agentglob_definitions = get_tool_definitions
 
@@ -164,8 +165,8 @@ change("gateway/platforms/base.py", (
     "        self._message_handler: Optional[MessageHandler] = None\n"))
 
 # Addresses inside the server, also when the Agent's config opens them.
-needs("tools/url_safety.py", "def _global_allow_private_urls() -> bool:")
-change("tools/url_safety.py", end='''
+needs("utils/url_safety.py", "def _global_allow_private_urls() -> bool:")
+change("utils/url_safety.py", end='''
 
 _agentglob_allow_private = _global_allow_private_urls
 

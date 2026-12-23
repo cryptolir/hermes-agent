@@ -1,24 +1,45 @@
 # AgentGlob hermes-agent build — pin + provenance
 
-This branch (`agentglob-v2`) is the source of the Hermes release images
-`hermes-vY.M.D.N` the AgentGlob estate runs after `v1`. `v1` stays on branch
-`agentglob-v1` (upstream `b5f95d0890`, Hermes 0.20.4) and is never rebuilt.
+This branch is the source of the Hermes release images `hermes-vY.M.D.N` built on upstream **1.0.x**.
+The images the AgentGlob estate runs up to `hermes-v2026.12.23.1` come from branch `agentglob-v2`
+(upstream `v0.23.5`); `v1` stays on branch `agentglob-v1` (upstream `b5f95d0890`, Hermes 0.20.4). Neither
+is ever rebuilt.
 
 ## The pin
 
-Base: upstream tag **`v0.23.5`** = commit **`a428f5344f`** (released
-2026-11-28). Upstream's own `Dockerfile` builds the image. Builds after
-`hermes-v2026.12.8.1` add one layer with three small WhatsApp changes: the address it sends to, the contact for a person, and masked phone numbers in the log
-([`whatsapp-router/`](whatsapp-router/README.md)). Builds after `hermes-v2026.12.21.1` add a second layer: who may use all tools in a chat
-([`limited-users/`](limited-users/README.md)), off until an Agent's config sets it. Builds after `hermes-v2026.12.22.1` add a third layer: a notes file per person in a chat ([`subscriber-notes/`](subscriber-notes/README.md)), off until an Agent's config sets `gateway.subscriber_notes: true`. Builds after `hermes-v2026.12.22.4` add a fourth layer: someone who is not let in can ask ([`access-requests/`](access-requests/README.md)), off until an Agent's config sets `gateway.access_requests`. Nothing else is patched.
+Base: upstream tag **`v1.0.8`** = commit **`a6a705983d`** (released 2026-12-20). Upstream's own
+`Dockerfile` builds the image. Four small layers go on top, each off until an Agent's config sets it, each
+with its own check that the build runs before anything is pushed:
 
-## Why this tag (2026-12-08)
+- [`whatsapp-router/`](whatsapp-router/README.md): the address WhatsApp sends to, the contact for a person,
+  masked phone numbers in the log.
+- [`limited-users/`](limited-users/README.md): who may use all tools in a chat.
+- [`subscriber-notes/`](subscriber-notes/README.md): a notes file per person in a chat.
+- [`access-requests/`](access-requests/README.md): someone who is not let in can ask.
 
-Rule (openclaw-dashboard `docs/plans/active/hermes-upgrade-and-sync.md`): the
-newest upstream release that has been out 7 days; a release that names a
-security advisory is taken at once. On 2026-12-08 that is v0.23.5
-(v0.23.6 was 6 days old, v1.0.0 was hours old; neither names an advisory).
-It also closes GHSA-8hwc-9vw4-p6q9 (fixed in 0.21.1), which 0.20.4 has.
+Nothing else is patched.
+
+## Why this tag
+
+Rule (openclaw-dashboard `docs/plans/active/hermes-upgrade-and-sync.md`): the newest upstream release that
+has been out 7 days on build day; a release whose notes name a security fix is taken at once. `v1.0.8` is
+7 days old on 2026-12-27: **do not build a release image from this branch before that day**, unless the
+rule's security clause applies. A `--local` build for the checks is fine at any time.
+
+## What moved between 0.23.5 and 1.0.8 (for the next move)
+
+- Upstream moved code and left forwarders under the old names: `tools/hosted_tool_policy.py` →
+  `tools/context.py`, `model_tools.py` → `tools/schemas.py`, `tools/url_safety.py` → `utils/url_safety.py`,
+  `toolsets.py` → `tools/toolsets.py`, `tools/tool_search.py` → `tools/deferral.py`. Our wrappers go on the
+  **new** file; the old name then gets them too, because it hands out the same module.
+- Tools are no longer found by looking through `tools/*.py`. Hermes imports a fixed list
+  (`_TOOL_MODULES` in `tools/registry.py`), so `subscriber-notes/patch.py` adds our module to it. Every
+  line of `patch.py` was still found without this; only the check showed that the tool was gone. **A patch
+  that applies is not a layer that works: run the checks.**
+- The checks also run without an image: `git archive <tag>` into a folder, run the four `patch.py` on it,
+  `uv sync --frozen --no-install-project --python 3.14` there, link the folder as `/opt/hermes`, run each
+  `check.py` / `check_turn.py` (the router one with `WHATSAPP_CLOUD_GRAPH_BASE` set as in its `check.sh`).
+  Clear `/tmp/*-home` between runs: a home left by another check makes the turn checks time out.
 
 ## Rules
 

@@ -31,8 +31,11 @@ if (ROOT / "tools/subscriber_note_tool.py").exists():
 shutil.copy(pathlib.Path(__file__).with_name("subscriber_notes.py"), ROOT / "gateway/subscriber_notes.py")
 py_compile.compile(str(ROOT / "gateway/subscriber_notes.py"), doraise=True)
 
-# The tool. Hermes imports every tools/*.py that calls registry.register at module level.
-needs("tools/registry.py", "def no_cache_check_fn(fn: Callable) -> Callable:", "def tool_error(message, **extra) -> str:")
+# The tool. Up to 0.23 Hermes imported every tools/*.py that registers a tool; since 1.0 it imports only the
+# modules on a fixed list, so ours goes on that list. Without it the tool is silently never there.
+needs("tools/registry.py", "def no_cache_check_fn(fn: Callable) -> Callable:", "def tool_error(message, **extra) -> str:",
+      "    for mod_name in _TOOL_MODULES:\n")
+change("tools/registry.py", ("_TOOL_MODULES: tuple[str, ...] = (\n", '_TOOL_MODULES: tuple[str, ...] = (\n    "tools.subscriber_note_tool",\n'))
 (ROOT / "tools/subscriber_note_tool.py").write_text('''"""subscriber_note and owner_report: agentglob/subscriber-notes/README.md. Listed only when gateway.subscriber_notes is true."""
 from gateway.subscriber_notes import REPORT_SCHEMA, REPORT_TOOL, SCHEMA, TOOL, TOOLSET, enabled, report, run
 from tools.registry import no_cache_check_fn, registry
@@ -45,15 +48,15 @@ registry.register(name=REPORT_TOOL, toolset=TOOLSET, schema=REPORT_SCHEMA, check
 py_compile.compile(str(ROOT / "tools/subscriber_note_tool.py"), doraise=True)
 
 # Its toolset, so a turn can be given it by name.
-needs("toolsets.py", "def _ts(description, tools=(), includes=(), **extra):", "TOOLSETS = {")
-change("toolsets.py", end='''
+needs("tools/toolsets.py", "def _ts(description, tools=(), includes=(), **extra):", "\nTOOLSETS = {")
+change("tools/toolsets.py", end='''
 
 TOOLSETS["subscriber_notes"] = _ts("The note about the person in this chat (gateway.subscriber_notes)", ["subscriber_note", "owner_report"])
 ''')
 
 # In view like a core tool, not behind tool_search, unless tools.tool_search.defer names it.
-needs("tools/tool_search.py", "def is_deferrable_tool_name(name: str, defer_tools: Optional[frozenset] = None) -> bool:")
-change("tools/tool_search.py", end='''
+needs("tools/deferral.py", "def is_deferrable_tool_name(name: str, defer_tools: Optional[frozenset] = None) -> bool:")
+change("tools/deferral.py", end='''
 
 _agentglob_deferrable = is_deferrable_tool_name
 

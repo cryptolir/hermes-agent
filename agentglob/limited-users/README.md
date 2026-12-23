@@ -44,3 +44,15 @@ In a group, everyone sees the answer to a question of someone with full access.
 `patch.py` puts `limited_users.py` in and calls it from twelve files. The build stops when upstream moved one of them.
 `check.sh` runs two checks with no network: each rule on its own, and real turns of two
 people, a web chat visitor and andy through the real gateway with a fake model.
+
+## On Hermes 1.0.x
+
+- The wrappers sit on the files upstream moved the code to (`tools/context.py`, `tools/schemas.py`,
+  `utils/url_safety.py`); see `../BUILD.md`.
+- Upstream's command policy can now treat two forms of one WhatsApp id as the same person (a group "LID" and
+  a phone number, for the WhatsApp Web bridge). This layer does not use that: an id has full access only
+  when it is listed letter for letter, for tools and for commands alike. AgentGlob Agents use the WhatsApp
+  Cloud API, which always gives the phone number. An Agent on the WhatsApp Web bridge would need its own
+  check first.
+- Not yet read for another way in: the folders upstream added in 1.0 (voice, the session inbox, the device
+  bridge, the new cron path). Until that is done, a release from this branch is a pilot, not a default.
