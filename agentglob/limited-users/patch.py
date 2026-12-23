@@ -195,4 +195,17 @@ def policy_for_chat_type(extra: Any, chat_type: Any) -> SlashAccessPolicy:
     channel = extra.get("_agentglob_channel", "") if isinstance(extra, dict) else ""
     return slash_policy(str(channel)) or _agentglob_chat_type(extra, chat_type)
 ''')
+# The question a turn asks (clarify): Hermes lets anyone in the chat answer it.
+needs("gateway/approval_actor.py", "def clarify_refusal(clarify_id: str, actor_id: Any, *, admin_ids: Any = (),", '_NO_REQUESTER = "\\0no-requester"')
+change("gateway/approval_actor.py", end='''
+
+_agentglob_clarify = clarify_refusal
+
+
+def clarify_refusal(clarify_id: str, actor_id: Any, *, admin_ids: Any = (),
+                    extra: Any = None, admitted: bool = True) -> Optional[str]:
+    from gateway import limited_users
+    refused = _agentglob_clarify(clarify_id, actor_id, admin_ids=admin_ids, extra=extra, admitted=admitted)
+    return refused if refused is not None else limited_users.clarify_refusal(clarify_id, actor_id, extra)
+''')
 print("patch: ok")

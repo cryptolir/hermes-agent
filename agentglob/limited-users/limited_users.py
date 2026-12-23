@@ -34,7 +34,11 @@ _KEYS = ("full_access_users", "limited_toolsets")
 # Arguments that are the person's own words. In any other one, a local path is a file to open or write.
 _WORDS = frozenset({"prompt", "text", "question", "questions", "query", "instructions", "content", "choices", "todos"})
 _PATH = re.compile(r"^(?:file:|[/~\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\])", re.I)
+# A name with a folder in it or a file ending is a file too, also when nothing by that name exists: a tool may
+# make it, or open a file whose name only looks the same (another kind of space or accent).
+_NAME = re.compile(r"[/\\]|\.[A-Za-z][A-Za-z0-9]{1,4}$")
 _FILE_KEYS = ("image", "images", "file_path", "file_paths")
+_PAGES = frozenset({"url", "urls"})
 _MAKES_FILES = frozenset({"image_generate", "text_to_speech"})
 
 
@@ -235,15 +239,17 @@ def _own_file(key: str, path: Any) -> bool:
     return bool(key) and _real(path) in _files.get(key, ())
 
 
-def _foreign_path(value: Any, key: str) -> bool:
+def _foreign_path(value: Any, key: str, names: bool = True) -> bool:
     if isinstance(value, dict):
-        return any(_foreign_path(v, key) for k, v in value.items() if k not in _WORDS)
+        # url/urls are pages to fetch: "example.com" there is a site, not a file ending.
+        return any(_foreign_path(v, key, names and k not in _PAGES) for k, v in value.items() if k not in _WORDS)
     if isinstance(value, (list, tuple)):
-        return any(_foreign_path(v, key) for v in value)
+        return any(_foreign_path(v, key, names) for v in value)
     if not isinstance(value, str) or value.strip().lower().startswith(("http://", "https://", "data:")):
         return False
     # "state.db" with no slash is a file too when the working folder has one.
-    return bool(_PATH.match(value.strip()) or os.path.lexists(value.strip())) and not _own_file(key, value)
+    text = value.strip()
+    return bool(_PATH.match(text) or (names and _NAME.search(text)) or os.path.lexists(text)) and not _own_file(key, value)
 
 
 def call_refusal(name: str, args: Any) -> Optional[str]:
@@ -297,3 +303,19 @@ def slash_policy(channel: str) -> Any:
         return None
     from gateway.slash_access import SlashAccessPolicy
     return SlashAccessPolicy(True, found.users.get(channel, frozenset()), SAFE_COMMANDS)
+
+
+def clarify_refusal(clarify_id: Any, actor_id: Any, extra: Any = None) -> Optional[str]:
+    """A question a turn asked is answered by the person it asked, or by someone with full access. Hermes lets
+    anyone in the chat answer it."""
+    channel = str(extra.get("_agentglob_channel", "")) if isinstance(extra, dict) else ""
+    policy = slash_policy(channel) if channel else None
+    if limits() is None or (policy is None and not limited_now()):
+        return None
+    from approval.clarify_gateway import get_pending
+    authority = getattr(get_pending(clarify_id), "authority", None)
+    requester = str(authority.get("requester_id") or "").strip().lstrip("+") if isinstance(authority, dict) else ""
+    actor = str(actor_id or "").strip().lstrip("+")
+    if not requester or (actor and (actor == requester or (policy is not None and actor in policy.admin_user_ids))):
+        return None
+    return "\0no-requester"

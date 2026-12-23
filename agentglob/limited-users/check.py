@@ -176,12 +176,16 @@ def check_calls() -> None:
     refused += [("image_generate", {"prompt": "x", "image_url": "/etc/passwd"}),
                 ("image_generate", {"prompt": "x", "reference_image_urls": ["https://a.com/a.png", "/etc/passwd"]}),
                 ("text_to_speech", {"text": "x", "output_path": str(HOME / "SOUL.md")}), ("web_extract", {"urls": ["file:///etc/passwd"]})]
+    # A name that is not there yet, or only looks like one that is (another kind of space): still a file.
+    refused += [("vision_analyze", {"image_url": "sub/id\u00a0card.png", "question": "?"}), ("vision_analyze", {"image_url": "card.png"}),
+                ("text_to_speech", {"text": "x", "output_path": "newdir/out.mp3"}), ("text_to_speech", {"text": "x", "output_path": "out.mp3"})]
     refused += [(n, {}) for n in ("terminal", "execute_code", "read_file", "search_files", "browser_exec", "session_search", "memory", "skill_view",
                                   "delegate_task", "cronjob_manage", "manage_connections", "mcp_crm_read", "some_plugin_tool", "tool_call",
                                   "connectors__gmail__send")]
     allowed = [("vision_analyze", {"image_url": str(mine), "question": "/what is this"}), ("vision_analyze", {"image_url": "https://a.com/a.png"}),
                ("web_search", {"query": "/etc/passwd meaning"}), ("text_to_speech", {"text": "/hello"}), ("todo_list", {"todos": []}),
-               ("image_generate", {"prompt": "~ a cat ~", "aspect_ratio": "square"})]
+               ("image_generate", {"prompt": "~ a cat ~", "aspect_ratio": "square"}), ("web_extract", {"urls": ["example.com", "example.com/a.html"]}),
+               ("image_generate", {"prompt": "a file named report.pdf", "aspect_ratio": "16:9"})]
     enter(OTHER, media_urls=[str(mine)])
     for name, args in refused:
         assert not call(name, args), (name, args)
@@ -213,6 +217,24 @@ def check_approvals() -> None:
         from gateway.slash_access import policy_for_runner_source
         typed = policy_for_runner_source(runner, source(OTHER, chat_type="group", chat="-5"))
         assert approval_refusal("k", OTHER, admin_ids=typed) and not typed.can_run(OTHER, "approve") and typed.can_run(LIRAN, "approve")
+        # A question Liran's turn asked: Hermes lets anyone in the chat answer it.
+        from approval import clarify_gateway
+        from gateway.approval_actor import clarify_refusal
+        asked = types.SimpleNamespace(authority={"requester_id": LIRAN, "requester_name": "L", "approvers": ["*"], "chat_type": "group"})
+        kept, clarify_gateway.get_pending = clarify_gateway.get_pending, lambda clarify_id: asked
+        try:
+            assert clarify_refusal("c1", OTHER, extra=adapter.config.extra) and clarify_refusal("c1", "", extra=adapter.config.extra)
+            assert clarify_refusal("c1", LIRAN, extra=adapter.config.extra) is None
+            asked.authority["requester_id"] = OTHER  # their own question, in their own limited turn
+            assert clarify_refusal("c1", OTHER, extra=adapter.config.extra) is None
+            assert clarify_refusal("c1", LIRAN, extra=adapter.config.extra) is None, "full access may answer for them"
+            enter(OTHER)  # a typed answer comes with no adapter settings, only the turn's flag
+            asked.authority["requester_id"] = LIRAN
+            assert clarify_refusal("c1", OTHER) and clarify_refusal("c1", LIRAN) is None
+            write(None)
+            assert clarify_refusal("c1", OTHER, extra=adapter.config.extra) is None, "unset must change nothing"
+        finally:
+            clarify_gateway.get_pending = kept
         write(None)
         assert approval_refusal("k", OTHER, extra=adapter.config.extra) is None, "unset must change nothing"
         assert picker_refusal(None, OTHER, extra=adapter.config.extra) is None

@@ -56,3 +56,10 @@ people, a web chat visitor and andy through the real gateway with a fake model.
   check first.
 - Not yet read for another way in: the folders upstream added in 1.0 (voice, the session inbox, the device
   bridge, the new cron path). Until that is done, a release from this branch is a pilot, not a default.
+- Closed on this branch (found by the review of the move, 2026-12-23; both were already there on 0.23.5):
+  a file name with no leading `/` or `./` that does not exist yet, or only looks like an existing one, now
+  counts as a file (except under `url`/`urls`, which are pages); and a question a turn asks (`clarify`) can be
+  answered only by the person it asked or by someone with full access.
+- Known and left as they are: a turn in a linked room gets the room's tool list after ours, so only the
+  by-name gate holds there (no AgentGlob Agent uses rooms); files a person sent before a restart are
+  refused afterwards; `video_read` is refused by name.
