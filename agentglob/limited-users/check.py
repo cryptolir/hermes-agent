@@ -361,6 +361,21 @@ def check_api() -> None:
     assert L.delivery_refused("/etc/passwd", "agent:main:api_server:dm:x")
 
 
+def check_no_self_update():
+    """Nothing is fetched or applied unless the Agent's config asks for it."""
+    from hermes_cli import plugins_cadence
+    from hermes_cli.config_defaults import DEFAULT_CONFIG
+    unset = lambda section, key: None
+    assert plugins_cadence.check_interval_hours(unset) == 0
+    assert plugins_cadence.auto_apply_enabled(unset) is False
+    assert plugins_cadence.auto_apply_enabled(lambda section, key: True) is True
+    assert DEFAULT_CONFIG["plugins"]["auto_update_check_hours"] == 0 and DEFAULT_CONFIG["plugins"]["auto_apply"] is False
+    if os.environ.get("HERMES_DISABLE_LAZY_INSTALLS") == "1":  # set by the image; absent when run on a bare tree
+        import pathlib
+        from hermes_cli.default_plugins import fetch_policy
+        assert fetch_policy(pathlib.Path(os.environ.get("HERMES_HOME", "/tmp"))) == "denied"
+
+
 check_who()
 write(SET)
 check_api()
@@ -369,4 +384,5 @@ check_files()
 check_calls()
 check_approvals()
 asyncio.run(check_prompt())
+check_no_self_update()
 print("check: ok")

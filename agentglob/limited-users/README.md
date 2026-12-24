@@ -63,3 +63,21 @@ people, a web chat visitor and andy through the real gateway with a fake model.
 - Known and left as they are: a turn in a linked room gets the room's tool list after ours, so only the
   by-name gate holds there (no AgentGlob Agent uses rooms); files a person sent before a restart are
   refused afterwards; `video_read` is refused by name.
+
+## No code arrives by itself
+
+Hermes 1.0 fetches code without being asked: "default" plugins from a live catalog at start (four on 1.0.8:
+`google`, `hermes-mobile-app-connector`, `qqbot`, `weixin`), a plugin update check every 24 hours that applies
+what it finds, and packages a feature installs on first use. An Agent that talks to the public should run only
+what was in the image when it was checked. So this layer turns all three off:
+
+- `plugins.auto_update_check_hours` defaults to `0` and `plugins.auto_apply` to `false` (patch.py). An Agent's own
+  `config.yaml` can still set them.
+- The image sets `HERMES_DISABLE_LAZY_INSTALLS=1` (Dockerfile). To let one Agent install on demand, set it to `0`
+  in that Agent's own environment; better, build what it needs into the image.
+- The image carries the label `com.agentglob.no-self-update=1`.
+
+Tried on a copy of a real Agent's data (2026-12-24): with these off it starts as fast, loads every channel and
+all four layers, and fetches nothing. Not tried: a feature that installs on first use (browser, web search).
+An older Hermes started on data where the four default plugins were installed warns about two of them; with
+this layer they are never installed.

@@ -208,4 +208,13 @@ def clarify_refusal(clarify_id: str, actor_id: Any, *, admin_ids: Any = (),
     refused = _agentglob_clarify(clarify_id, actor_id, admin_ids=admin_ids, extra=extra, admitted=admitted)
     return refused if refused is not None else limited_users.clarify_refusal(clarify_id, actor_id, extra)
 ''')
+# No code arrives by itself. Hermes 1.0 checks a live plugin catalog every 24 hours and applies what it finds,
+# and installs "default" plugins at start. Here both are off unless the Agent's own config turns them on;
+# the Dockerfile sets HERMES_DISABLE_LAZY_INSTALLS=1 for the installs at start and on first use.
+change("hermes_cli/config_defaults.py",
+       ('        "auto_update_check_hours": 24,\n', '        "auto_update_check_hours": 0,\n'),
+       ('        "auto_apply": True,\n', '        "auto_apply": False,\n'))
+change("hermes_cli/plugins_cadence.py",
+       ("_DEFAULT_INTERVAL_HOURS = 24\n", "_DEFAULT_INTERVAL_HOURS = 0\n"),
+       ("    return is_truthy_value(value, default=True)\n", "    return is_truthy_value(value, default=False)\n"))
 print("patch: ok")
