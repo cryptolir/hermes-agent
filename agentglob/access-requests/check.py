@@ -94,6 +94,22 @@ async def on_telegram() -> None:
     path.write_text("{broken")
     a._is_user_authorized_from_message(message(77, text="hi"))
     assert [r["id"] for r in waiting("telegram")] == ["77"]
+    # An email they send is kept, thanked for once, and nothing else of the message.
+    await asyncio.sleep(0.05)
+    a.send.reset_mock()
+    for text in ("it is Dana@Example.com. My secret is 1234", "hello?", "sorry, dana@example.org", "a@example.com b@example.com"):
+        a._is_user_authorized_from_message(message(77, text=text))
+    await asyncio.sleep(0.05)
+    a.send.assert_awaited_once_with("77", A.THANKS)
+    assert [(r["id"], r["email"]) for r in waiting("telegram")] == [("77", "dana@example.org")], waiting("telegram")
+    assert "1234" not in path.read_text()
+
+
+def emails() -> None:
+    for text in ("email=dana@x.com", "'dana@x.com'", "*Dana@x.com*", "_dana@x.com_", "Dana (dana@x.com).", "<mailto:dana@x.com|dana@x.com>"):
+        assert A.email_in(text) == "dana@x.com", text
+    for text in ("müller@x.com", "dana@x.com2", "me @ home", "a@x.com b@x.com", None):
+        assert A.email_in(text) == "", text
 
 
 async def on_slack() -> None:
@@ -109,6 +125,10 @@ async def on_slack() -> None:
     await asyncio.sleep(0.05)
     assert [(r["id"], r["name"]) for r in waiting("slack")] == [("U0STRANGE", "Sam")]
     a.send.assert_awaited_once_with("D1", A.REPLY)
+    assert a._early_reject_unauthorized("U0STRANGE", "D1", True, text="<mailto:sam@example.com|sam@example.com>")
+    await asyncio.sleep(0.05)
+    a.send.assert_awaited_with("D1", A.THANKS)
+    assert waiting("slack")[0]["email"] == "sam@example.com" and waiting("slack")[0]["name"] == "Sam"
 
 
 async def no_code() -> None:
@@ -150,6 +170,7 @@ def off() -> None:
     assert A.enabled("telegram") and not A.enabled("whatsapp_cloud") and not A.enabled("slack")
 
 
+emails()
 asyncio.run(on_telegram())
 asyncio.run(on_slack())
 asyncio.run(no_code())
