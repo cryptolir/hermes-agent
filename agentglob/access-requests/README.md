@@ -10,8 +10,11 @@ gateway:
 ```
 
 - **Off, missing, or not a list of names:** nothing changes. `config.yaml` is read again when it changes, no restart.
-- A direct message from a person who is not let in is written down: id, name, time. **Never the message.**
-- They get one fixed reply in 24 hours: "Your request was sent to the owner. You can write here once they allow it."
+- A direct message from a person who is not let in is written down: id, name, time. **Never the message**, except an
+  email address in it.
+- They get one fixed reply in 24 hours, which asks for their email: "This Agent answers only people who are invited. To ask for an
+  invitation, reply here with your email address. The owner then decides." The first email gets one thanks. The address isn't checked:
+  the owner sees it beside the request, and a yes sends the invitation there.
 - **Asking gives nothing.** It stops at the adapter's first check, before a file is downloaded and before any model run.
 - Groups, channels and bots can't ask.
 - At most 50 wait per channel. One more gets no answer and is not written down.
@@ -19,7 +22,7 @@ gateway:
 The file is `<HERMES_HOME>/access-requests/<channel>.json`, written whole and renamed:
 
 ```json
-{"requests": [{"id": "123456", "name": "Dana", "at": 1766500000}]}
+{"requests": [{"id": "123456", "name": "Dana", "at": 1766500000, "email": "dana@example.com"}]}
 ```
 
 An entry goes after 24 hours. The dashboard collects them every 10 minutes and keeps its own list.
