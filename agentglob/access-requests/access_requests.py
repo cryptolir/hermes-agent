@@ -6,12 +6,14 @@ config.yaml:
       access_requests: [telegram, slack]   # the channels where a stranger can ask
 
 Not set, or not a list of names: nothing changes. Asking never lets anyone in and starts no model run: the request is
-written to a file that the AgentGlob dashboard reads, and an owner allows it there. Log lines here never carry an id.
+written to a file that the AgentGlob dashboard reads, and an owner allows it there. They are asked for their email, so the
+owner's yes can send an invitation. Log lines here never carry an id or an email.
 """
 import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -22,7 +24,9 @@ logger = logging.getLogger(__name__)
 CHANNELS = frozenset({"telegram", "slack"})
 KEEP_SECONDS = 24 * 3600
 MOST = 50  # waiting at once per channel; more get no answer
-REPLY = "Your request was sent to the owner. You can write here once they allow it."
+REPLY = ("This Agent answers only people who are invited. To ask for an invitation, reply here with your email address. "
+         "The owner then decides.")
+THANKS = "Thank you. The owner will see your request. If they say yes, you get an email with your invitation."
 _OFF: frozenset[str] = frozenset()
 _cache: dict[str, tuple[Any, frozenset[str]]] = {}
 _lock = threading.Lock()
@@ -79,50 +83,63 @@ def _clean(name: Any, user_id: str) -> str:
     return "" if text == user_id else text
 
 
-def _save(channel: str, user_id: str, name: str = "") -> bool:
-    """Puts them on the list, or fills in the name of someone who is on it. True = they are new."""
+def email_in(text: Any) -> str:
+    """The one email address in a message, or "". Slack writes it as <mailto:a@b.co|a@b.co>."""
+    if not isinstance(text, str):
+        return ""
+    plain = re.sub("mailto:", "", text[:2000], flags=re.IGNORECASE)
+    found = {e.rstrip(".!?").lower() for e in re.findall(r"""[^\s@<>()",;:|]+@[^\s@<>()",;:|]+""", plain)}
+    email = found.pop() if len(found) == 1 else ""
+    return email if len(email) <= 254 and re.search(r"\.[^.]+$", email.partition("@")[2]) else ""
+
+
+def _save(channel: str, user_id: str, name: str = "", email: str = "") -> str:
+    """Puts them on the list, or fills in what is new about someone who is on it. Returns the answer they get, or ""."""
     path, now = _file(channel), time.time()
     with _lock:
         waiting = _waiting(path, now)
         there = next((r for r in waiting if r["id"] == user_id), None)
         if there is None and len(waiting) >= MOST:
-            return False
-        if there is not None and (not name or there.get("name") == name):
-            return False
+            return ""
+        news = {k: v for k, v in (("name", name), ("email", email)) if v and (there or {}).get(k) != v}
+        if there is not None and not news:
+            return ""
+        first_email = bool(email) and not (there or {}).get("email")
         if there is None:
-            waiting.append({"id": user_id, "name": name, "at": int(now)})
+            waiting.append({"id": user_id, "name": name, "at": int(now)} | news)
         else:
-            there["name"] = name
+            there.update(news)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         part = path.with_suffix(".part")
         with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
             json.dump({"requests": waiting}, out)
         os.replace(part, path)
-        return there is None
+        return THANKS if first_email else REPLY if there is None else ""
 
 
-async def _answer(adapter: Any, channel: str, chat_id: str, user_id: str) -> None:
+async def _answer(adapter: Any, channel: str, chat_id: str, user_id: str, reply: str) -> None:
     try:
         if channel == "slack":  # its events carry no name
             _save(channel, user_id, _clean(await adapter._resolve_user_name(user_id, chat_id), user_id))
-        await adapter.send(chat_id, REPLY)
+        await adapter.send(chat_id, reply)
     except Exception as err:
         logger.warning("The answer to an access request on %s failed: %s", channel, type(err).__name__)
 
 
-def ask(adapter: Any, channel: str, chat_id: Any, user_id: Any, name: Any = "") -> bool:
+def ask(adapter: Any, channel: str, chat_id: Any, user_id: Any, name: Any = "", text: Any = "") -> bool:
     """A person who is not let in wrote a direct message. True = this channel takes requests, so nothing else may answer
-    them. The first message in 24 hours gets one fixed reply. The message itself is not looked at."""
+    them. The first message in 24 hours gets one fixed reply, and the first email another. Of the message only an email
+    address is kept."""
     if not enabled(channel):
         return False
     who = str(user_id or "")
     try:
-        new = bool(who and chat_id) and _save(channel, who, _clean(name, who))
+        reply = _save(channel, who, _clean(name, who), email_in(text)) if who and chat_id else ""
     except OSError as err:
         logger.warning("An access request on %s was not kept: %s", channel, type(err).__name__)
         return True
-    if new and adapter is not None:
-        task = asyncio.get_running_loop().create_task(_answer(adapter, channel, str(chat_id), who))
+    if reply and adapter is not None:
+        task = asyncio.get_running_loop().create_task(_answer(adapter, channel, str(chat_id), who, reply))
         _tasks.add(task)
         task.add_done_callback(_tasks.discard)
     return True
