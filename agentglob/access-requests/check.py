@@ -105,6 +105,13 @@ async def on_telegram() -> None:
     assert "1234" not in path.read_text()
 
 
+def emails() -> None:
+    for text in ("email=dana@x.com", "'dana@x.com'", "*Dana@x.com*", "_dana@x.com_", "Dana (dana@x.com).", "<mailto:dana@x.com|dana@x.com>"):
+        assert A.email_in(text) == "dana@x.com", text
+    for text in ("müller@x.com", "dana@x.com2", "me @ home", "a@x.com b@x.com", None):
+        assert A.email_in(text) == "", text
+
+
 async def on_slack() -> None:
     write(ON)
     a = object.__new__(SlackAdapter)
@@ -163,6 +170,7 @@ def off() -> None:
     assert A.enabled("telegram") and not A.enabled("whatsapp_cloud") and not A.enabled("slack")
 
 
+emails()
 asyncio.run(on_telegram())
 asyncio.run(on_slack())
 asyncio.run(no_code())

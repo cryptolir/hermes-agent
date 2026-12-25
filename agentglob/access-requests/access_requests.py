@@ -83,14 +83,20 @@ def _clean(name: Any, user_id: str) -> str:
     return "" if text == user_id else text
 
 
+# Only the address, not the marks around it. The same in the dashboard (lib/access-requests.ts).
+_EMAIL = re.compile(
+    r"(?<![^\W_])(?<![.%+@-])[a-zA-Z0-9][a-zA-Z0-9._%+'-]*@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(?![^\W_])(?![@-])"
+)
+
+
 def email_in(text: Any) -> str:
     """The one email address in a message, or "". Slack writes it as <mailto:a@b.co|a@b.co>."""
     if not isinstance(text, str):
         return ""
     plain = re.sub("mailto:", "", text[:2000], flags=re.IGNORECASE)
-    found = {e.rstrip(".!?").lower() for e in re.findall(r"""[^\s@<>()",;:|]+@[^\s@<>()",;:|]+""", plain)}
+    found = {e.lower() for e in _EMAIL.findall(plain)}
     email = found.pop() if len(found) == 1 else ""
-    return email if len(email) <= 254 and re.search(r"\.[^.]+$", email.partition("@")[2]) else ""
+    return email if len(email) <= 254 else ""
 
 
 def _save(channel: str, user_id: str, name: str = "", email: str = "") -> str:
