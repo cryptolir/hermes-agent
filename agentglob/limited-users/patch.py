@@ -237,4 +237,35 @@ if os.environ.get("AGENTGLOB_LOCAL_STT") != "1":
     def _try_lazy_install_stt(*_args: Any, **_kwargs: Any) -> bool:
         return False
 ''')
+# Voice defaults. Hermes 1.0 lets a web client fetch the voice provider's key ("client_direct", on when unset) and
+# picks a paid live voice mode by itself ("auto", when unset). Here both are off when unset; the dashboard's gate
+# strips any other value from an Agent's config.
+change("hermes_cli/config_defaults_voice.py",
+       ('    "voice_chat_mode": "auto",\n', '    "voice_chat_mode": "chained",\n'),
+       ('    "client_direct": True,\n', '    "client_direct": False,\n'))
+needs("speech/voice/client_config.py", "def _client_direct_enabled() -> bool:\n")
+change("speech/voice/client_config.py", end='''
+
+# --- AgentGlob (agentglob/limited-users): a client never gets the provider key unless the config says true ---
+def _client_direct_enabled() -> bool:
+    try:
+        from hermes_cli.config import load_config
+        voice_cfg = load_config().get("voice") or {}
+        return isinstance(voice_cfg, dict) and voice_cfg.get("client_direct") is True
+    except Exception:
+        return False
+''')
+needs("speech/voice/live_engines.py", "def voice_chat_mode(voice: dict[str, Any]) -> str:\n")
+change("speech/voice/live_engines.py", end='''
+
+# --- AgentGlob (agentglob/limited-users): no live voice mode is picked when none is set ---
+_agentglob_voice_chat_mode = voice_chat_mode
+
+
+def voice_chat_mode(voice: dict[str, Any]) -> str:
+    raw = voice.get("voice_chat_mode") if isinstance(voice, dict) else None
+    if raw is None or not str(raw).strip():
+        return CHAINED_MODE
+    return _agentglob_voice_chat_mode(voice)
+''')
 print("patch: ok")

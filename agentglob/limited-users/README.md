@@ -90,3 +90,9 @@ returns made-up text for languages it does not know. In this image the local too
 message stays an audio note and the Agent says it could not hear it. `check.py` holds this
 (`check_no_local_voice`). The image carries the label `com.agentglob.no-local-voice=1`. An Agent that
 wants the local tool sets `AGENTGLOB_LOCAL_STT=1`.
+
+## Voice defaults are the safe ones
+
+Hermes 1.0 hands the voice provider's key to a web client when `voice.client_direct` is not set, and picks a
+paid live voice mode by itself when `voice.voice_chat_mode` is not set. In this image both are off when not
+set (`check_voice_defaults`). The dashboard's gate strips any other value from an Agent's config.

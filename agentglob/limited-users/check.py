@@ -392,6 +392,17 @@ def check_no_local_voice():
     assert result.get("success") is False, result
 
 
+def check_voice_defaults():
+    """With nothing set, no client gets the voice provider's key and no live voice mode is picked."""
+    from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
+    from speech.voice import client_config, live_engines
+    assert VOICE_DEFAULTS["client_direct"] is False and VOICE_DEFAULTS["voice_chat_mode"] == "chained"
+    assert client_config._client_direct_enabled() is False
+    assert live_engines.voice_chat_mode({}) == live_engines.CHAINED_MODE
+    assert live_engines.voice_chat_mode({"voice_chat_mode": ""}) == live_engines.CHAINED_MODE
+    assert live_engines.voice_chat_mode({"voice_chat_mode": "chained"}) == live_engines.CHAINED_MODE
+
+
 check_who()
 write(SET)
 check_api()
@@ -402,4 +413,5 @@ check_approvals()
 asyncio.run(check_prompt())
 check_no_self_update()
 check_no_local_voice()
+check_voice_defaults()
 print("check: ok")
