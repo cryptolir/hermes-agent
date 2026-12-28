@@ -81,3 +81,12 @@ Tried on a copy of a real Agent's data (2026-12-24): with these off it starts as
 all four layers, and fetches nothing. Not tried: a feature that installs on first use (browser, web search).
 An older Hermes started on data where the four default plugins were installed warns about two of them; with
 this layer they are never installed.
+
+## Voice messages never use the local tool
+
+Hermes 1.0 turns a voice message into text with a local Whisper model when no voice provider is set, and
+also when the set provider fails. That model is downloaded at run time, keeps about 250 MB of memory, and
+returns made-up text for languages it does not know. In this image the local tool is off: such a voice
+message stays an audio note and the Agent says it could not hear it. `check.py` holds this
+(`check_no_local_voice`). The image carries the label `com.agentglob.no-local-voice=1`. An Agent that
+wants the local tool sets `AGENTGLOB_LOCAL_STT=1`.

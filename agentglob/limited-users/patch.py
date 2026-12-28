@@ -217,4 +217,24 @@ change("hermes_cli/config_defaults.py",
 change("hermes_cli/plugins_cadence.py",
        ("_DEFAULT_INTERVAL_HOURS = 24\n", "_DEFAULT_INTERVAL_HOURS = 0\n"),
        ("    return is_truthy_value(value, default=True)\n", "    return is_truthy_value(value, default=False)\n"))
+# Voice messages never go to the local Whisper tool. Hermes 1.0 uses it when no voice provider is set and
+# when the set one fails; it downloads its model at run time and invents text for languages it does not know.
+# Here a voice message that cannot be turned into text stays an audio note, and the Agent says so.
+# An Agent that wants the local tool sets AGENTGLOB_LOCAL_STT=1.
+needs("speech/transcription/transcriber.py",
+      "def _detect_local_backend() -> Optional[str]:\n",
+      "def transcribe_audio_local_fallback(file_path: str, model: Optional[str] = None) -> dict[str, Any]:\n",
+      "    if not _HAS_FASTER_WHISPER and not _try_lazy_install_stt():\n")
+change("speech/transcription/transcriber.py", end='''
+
+# --- AgentGlob (agentglob/limited-users): no local voice tool unless the Agent asks for it ---
+if os.environ.get("AGENTGLOB_LOCAL_STT") != "1":
+    _HAS_FASTER_WHISPER = False
+
+    def _has_local_command() -> bool:
+        return False
+
+    def _try_lazy_install_stt(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+''')
 print("patch: ok")

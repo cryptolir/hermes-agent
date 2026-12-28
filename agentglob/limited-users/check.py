@@ -376,6 +376,22 @@ def check_no_self_update():
         assert fetch_policy(pathlib.Path(os.environ.get("HERMES_HOME", "/tmp"))) == "denied"
 
 
+def check_no_local_voice():
+    """A voice message never reaches the local Whisper tool: not when no provider is set, not as a fall back."""
+    from speech.transcription import transcriber
+    assert transcriber._HAS_FASTER_WHISPER is False
+    assert transcriber._detect_local_backend() is None
+    assert transcriber._get_provider({}) in ("none", "openai"), transcriber._get_provider({})
+    assert transcriber._get_provider({"provider": "local"}) == "none"
+    import tempfile, wave
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as clip:
+        with wave.open(clip, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * 16000)
+    result = transcriber.transcribe_audio_local_fallback(clip.name)
+    os.unlink(clip.name)
+    assert result.get("success") is False, result
+
+
 check_who()
 write(SET)
 check_api()
@@ -385,4 +401,5 @@ check_calls()
 check_approvals()
 asyncio.run(check_prompt())
 check_no_self_update()
+check_no_local_voice()
 print("check: ok")

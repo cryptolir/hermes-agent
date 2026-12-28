@@ -9,3 +9,4 @@ RUN python3 /tmp/limited-users/patch.py /opt/hermes && rm -r /tmp/limited-users
 ENV HERMES_DISABLE_LAZY_INSTALLS=1
 LABEL com.agentglob.limited-users="1"
 LABEL com.agentglob.no-self-update="1"
+LABEL com.agentglob.no-local-voice="1"
