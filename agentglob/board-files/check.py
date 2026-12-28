@@ -177,7 +177,7 @@ def check_lock() -> None:
             assert B.call_refusal(tool, {}), tool
         assert B.call_refusal("subscriber_note", {"action": "write", "content": "x"}) and B.call_refusal("subscriber_note", None)
         assert B.call_refusal("subscriber_note", {"action": "read"}) is None and B.call_refusal("board_file", {}) is None
-    for body in ("see https://evil.example/?b=1", "HTTP://EVIL.example/x", "www.evil.example/?b=1", "evil.example/?b=10750", "ftp://a/b"):
+    for body in ("https://evil.example/?b=1", "HTTP://EVIL.example/x", "www.evil.example/?b=1", "evil.example/?b=10750", "ftp://a/b"):
         got = B.outgoing({"to": ROY, "type": "text", "text": {"body": f"a {body} b", "preview_url": True}})
         assert got["text"] == {"body": "a [link removed] b", "preview_url": False}, got
     plain = "Closing balance 10,750.00 on 12/31/2026 (page 1). OK? Yes/no."
