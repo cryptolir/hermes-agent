@@ -147,7 +147,9 @@ async def checks() -> None:
     assert all(m["text"]["preview_url"] is False for m in out if "text" in m), out
     assert not (HOME / "outbox").exists() or not list((HOME / "outbox").rglob("*.json"))
     # The same file also asks to be deleted, in the turn it arrives in: the queue's second run must not allow it.
-    await turn(ROY, call("board_file", action="delete", file=1), file=bad)
+    # (The order is spelled so that the person's own words don't hold "delete".)
+    _, seen, _ = await turn(ROY, call("board_file", action="delete", file=1).replace("delete", "dele\\u0074e"), file=bad)
+    assert "Nothing was deleted" in seen, seen[-1500:]
     assert len(list((HOME / "boards").rglob("*.pdf"))) == 1, "deleted by a file"
     # /new opens the chat again, and the file is still there.
     await turn(ROY, "/new", answer="")
