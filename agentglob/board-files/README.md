@@ -16,15 +16,18 @@ only. It needs the `limited-users` and `subscriber-notes` layers.
   copy in the media folder is removed. The person is the sender in Meta's signed webhook. Limits: 20 MB a file,
   200 MB a board, 2 GB must stay free on the disk. Kept 13 months.
 - **Tool `board_file`:** `list`, `read` (in parts), `search`, `delete`. It takes a file number, never a path. A
-  delete needs the number in the person's own last message, so a file's text can't ask for it.
-- **Reader** (`board_files_reader.py`): its own process, one at a time, 120 seconds, 768 MB, 200 pages, none of the
-  Agent's keys in its environment. It runs as the same user and it can reach the network: a bug in the PDF library
-  is a rest risk. No OCR: a scan is refused with a clear answer.
-- **Masks.** Account and card numbers keep their last 4 digits before the model sees them.
+  delete needs "delete" and the number in the person's own last message, so a file's text can't ask for it.
+- **Reader** (`board_files_reader.py`): its own process, one at a time, 120 seconds, 768 MB, 200 pages, 2 MB of
+  text, none of the Agent's keys in its environment. It runs as the same user and it can reach the network: a bug in
+  the PDF library is a rest risk. No OCR: a file that is mostly pictures is refused, and pages without text are named.
+- **Masks** run in the reader. Account and card numbers keep their last 4 digits before the model sees them. A help,
+  not a wall: a number in an unusual form without "account" in front can stay.
 - **The lock.** From the first `read` or `search`, that chat can't send data to an address outside, until the
   person sends `/new`: only `board_file`, `todo`, `clarify`, `text_to_speech` and reading the note still work, web
-  addresses are cut from replies, WhatsApp's link preview is off (Meta opens the address), and no picture or file
-  goes out by address. It is a file on disk (`boards/.locks/`), so a restart keeps it.
+  addresses are cut or broken up in replies, WhatsApp's link preview is off (Meta opens the address), and no picture or file
+  goes out by address. It is a file on disk (`boards/.locks/`), so a restart keeps it. Rest risks: someone with full
+  access can open the files with other tools and `/resume` an old chat, so keep members off that list; a voice
+  answer is made by the voice provider, which then hears the numbers.
 
 Log lines hold the file number, sizes and a key; never a number, a file name or text.
 

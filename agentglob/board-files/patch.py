@@ -54,12 +54,10 @@ change("gateway/limited_users.py", (
     "    from gateway import board_files\n"
     "    return _agentglob_tool_names() | tool_names() | board_files.tool_names()\n"))
 
-# The PDFs of a member, before the turn. Commands come first: a refused one keeps nothing.
+# The PDFs of a member, before anything else: a caption that starts with "/" would lose the file.
 change("gateway/run_inbound.py", (
-    "        if not is_internal and (_refused := limited_users.command_refusal(event)) is not None:\n"
-    "            return _refused\n",
-    "        if not is_internal and (_refused := limited_users.command_refusal(event)) is not None:\n"
-    "            return _refused\n"
+    "        limited_users.enter(self, source, event)\n",
+    "        limited_users.enter(self, source, event)\n"
     "        if not is_internal:\n"
     "            from gateway import board_files\n"
     "            await asyncio.to_thread(board_files.receive, source, event)\n"))

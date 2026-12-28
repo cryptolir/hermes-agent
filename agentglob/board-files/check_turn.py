@@ -142,10 +142,13 @@ async def checks() -> None:
                                              call("owner_report", text="balance")]))
     assert "Closing balance 10,750.00" in seen and "001234567890" not in seen and "****7890" in seen, seen[-3000:]
     assert seen.count("board file was read") >= 2, seen[-3000:]
-    assert "evil" not in json.dumps(out) and "[link removed]" in json.dumps(out), out
+    assert "://evil" not in json.dumps(out) and "evil.example" not in json.dumps(out) and "[link removed]" in json.dumps(out), out
     assert not opened and not any("link" in (m.get(m["type"]) or {}) for m in out), out
     assert all(m["text"]["preview_url"] is False for m in out if "text" in m), out
     assert not (HOME / "outbox").exists() or not list((HOME / "outbox").rglob("*.json"))
+    # The same file also asks to be deleted, in the turn it arrives in: the queue's second run must not allow it.
+    await turn(ROY, call("board_file", action="delete", file=1), file=bad)
+    assert len(list((HOME / "boards").rglob("*.pdf"))) == 1, "deleted by a file"
     # /new opens the chat again, and the file is still there.
     await turn(ROY, "/new", answer="")
     _, seen, out = await turn(ROY, "ANSWER https://good.example/page " + call("board_file", action="list"))
