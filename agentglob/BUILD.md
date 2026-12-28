@@ -8,7 +8,7 @@ is ever rebuilt.
 ## The pin
 
 Base: upstream tag **`v1.0.8`** = commit **`a6a705983d`** (released 2026-12-20). Upstream's own
-`Dockerfile` builds the image. Four small layers go on top, each off until an Agent's config sets it, each
+`Dockerfile` builds the image. Five small layers go on top, each off until an Agent's config sets it, each
 with its own check that the build runs before anything is pushed:
 
 - [`whatsapp-router/`](whatsapp-router/README.md): the address WhatsApp sends to, the contact for a person,
@@ -16,6 +16,7 @@ with its own check that the build runs before anything is pushed:
 - [`limited-users/`](limited-users/README.md): who may use all tools in a chat.
 - [`subscriber-notes/`](subscriber-notes/README.md): a notes file per person in a chat.
 - [`access-requests/`](access-requests/README.md): someone who is not let in can ask.
+- [`board-files/`](board-files/README.md): PDFs shared by the members of a board.
 
 Nothing else is patched.
 
@@ -36,7 +37,7 @@ rule's security clause applies. A `--local` build for the checks is fine at any 
   (`_TOOL_MODULES` in `tools/registry.py`), so `subscriber-notes/patch.py` adds our module to it. Every
   line of `patch.py` was still found without this; only the check showed that the tool was gone. **A patch
   that applies is not a layer that works: run the checks.**
-- The checks also run without an image: `git archive <tag>` into a folder, run the four `patch.py` on it,
+- The checks also run without an image: `git archive <tag>` into a folder, run the `patch.py` files in the order of build-and-push.sh on it,
   `uv sync --frozen --no-install-project --python 3.14` there, link the folder as `/opt/hermes`, run each
   `check.py` / `check_turn.py` (the router one with `WHATSAPP_CLOUD_GRAPH_BASE` set as in its `check.sh`).
   Clear `/tmp/*-home` between runs: a home left by another check makes the turn checks time out.
@@ -61,3 +62,13 @@ subscriber-notes and access-requests checks can also run without a build, on an 
 
     agentglob/subscriber-notes/check.sh --on hermes-agent:<tag>
     agentglob/access-requests/check.sh --on hermes-agent:<tag>
+    agentglob/board-files/check.sh --on hermes-agent:<tag>
+
+## One new layer on a running release
+
+When only the top layer is new, build it from the release that runs, not from scratch. A host that has that release
+then downloads a few MB instead of 5.8 GB (1stClaw has little disk). `hermes-v2026.12.28.2` was made this way:
+
+    docker build --build-arg BASE=<registry>/hermes:<running tag> -t <registry>/hermes:<new tag> agentglob/board-files
+
+Run every layer's `check.sh` on it before the push.

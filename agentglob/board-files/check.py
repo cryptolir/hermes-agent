@@ -208,7 +208,7 @@ def check_reading() -> None:
         assert first["pages"] == 40 and first["parts"] > 1 and all(f"page {p} line {i} amount" in whole for p in range(1, 41) for i in (0, 54))
         assert "error" in call(action="read", file=n, part=first["parts"] + 1) and "error" in call(action="read", file=n, part=0.5)
         hits = call(action="search", file=n, text="line 7 ")
-        assert hits["found"] == 440 and hits["shown"] == 20, hits
+        assert hits["found"] == 40 and hits["shown"] == 20, hits
     empty, cases = pdf([[], [], []]), []
     for data, name, words in ((empty, "scan.pdf", "is a scan"), (pdf([["x " * 20]] * 201), "long.pdf", "more than 200 pages"),
                               (b"%PDF-1.4 nothing here", "broken.pdf", "could not be read")):

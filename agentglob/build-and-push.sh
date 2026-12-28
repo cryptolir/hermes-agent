@@ -40,12 +40,15 @@ docker build --build-arg "BASE=hermes-agent:$TAG-whatsapp" -t "hermes-agent:$TAG
 # A notes file per person in a chat, off until an Agent sets it (subscriber-notes/README.md).
 docker build --build-arg "BASE=hermes-agent:$TAG-limited" -t "hermes-agent:$TAG-notes" agentglob/subscriber-notes
 # Someone who is not let in can ask, off until an Agent sets it (access-requests/README.md).
-docker build --build-arg "BASE=hermes-agent:$TAG-notes" -t "hermes-agent:$TAG" agentglob/access-requests
+docker build --build-arg "BASE=hermes-agent:$TAG-notes" -t "hermes-agent:$TAG-access" agentglob/access-requests
+# PDFs shared by the members of a board, off until an Agent sets it (board-files/README.md).
+docker build --build-arg "BASE=hermes-agent:$TAG-access" -t "hermes-agent:$TAG" agentglob/board-files
 agentglob/whatsapp-router/check.sh "hermes-agent:$TAG"
 agentglob/limited-users/check.sh "hermes-agent:$TAG"
 agentglob/subscriber-notes/check.sh "hermes-agent:$TAG"
 agentglob/access-requests/check.sh "hermes-agent:$TAG"
-docker rmi "hermes-agent:$TAG-upstream" "hermes-agent:$TAG-whatsapp" "hermes-agent:$TAG-limited" "hermes-agent:$TAG-notes" >/dev/null
+agentglob/board-files/check.sh "hermes-agent:$TAG"
+docker rmi "hermes-agent:$TAG-upstream" "hermes-agent:$TAG-whatsapp" "hermes-agent:$TAG-limited" "hermes-agent:$TAG-notes" "hermes-agent:$TAG-access" >/dev/null
 
 if [ "$MODE" = "--local" ]; then
   echo "Built hermes-agent:$TAG locally (source $SHA); not pushed."
