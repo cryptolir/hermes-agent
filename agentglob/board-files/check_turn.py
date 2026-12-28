@@ -161,7 +161,7 @@ async def checks() -> None:
     assert len(list((HOME / "boards").rglob("*.pdf"))) == 1
     log = "".join(p.read_text(errors="replace") for p in (HOME / "logs").glob("*.log")) if (HOME / "logs").exists() else ""
     log += pathlib.Path("/tmp/boards-gateway.out").read_text(errors="replace")
-    lines = [line for line in log.splitlines() if "board_file" in line]
+    lines = [line for line in log.splitlines() if "gateway.board_files:" in line]
     assert any("saved file 1" in line for line in lines) and not any(w in line for line in lines for w in (ROY, FAR, "Bank Dec", "10,750")), lines
 
 
