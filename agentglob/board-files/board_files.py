@@ -389,7 +389,7 @@ def call_refusal(name: str, args: Any) -> Optional[str]:
 # An address with a scheme goes. In any other name with a dot (evil.example/?b=1) the dot gets a space after it:
 # WhatsApp then makes no link of it, and nothing of a normal sentence is lost.
 _LINK = re.compile(r"[a-z][a-z0-9+.-]{0,30}://\S*", re.I)
-_DOT = re.compile(r"(?<=\w)([.\u3002\uff0e\uff61])(?!(?:pdf|csv|xlsx?|docx?|txt|jpe?g|png)(?![\w./:?#\u3002\uff0e\uff61-]))(?=[^\W\d_]{2})", re.I)
+_DOT = re.compile(r"(?<=\w)([.\u3002\uff0e\uff61])(?!(?:pdf|csv|xlsx?|docx?|txt|jpe?g|png)(?![\w./?#\u3002\uff0e\uff61-]|:\S))(?=[^\W\d_]{2})", re.I)
 _IP = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d])")
 
 
