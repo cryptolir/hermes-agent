@@ -1,0 +1,91 @@
+"""Puts board_files.py into Hermes and calls it. Stops the build when upstream, or a layer this one sits on,
+moved a line it needs."""
+import pathlib
+import py_compile
+import shutil
+import sys
+
+ROOT = pathlib.Path(sys.argv[1])
+
+
+def change(place: str, *pairs: tuple[str, str], end: str = "") -> None:
+    path = ROOT / place
+    text = path.read_text()
+    for old, new in pairs:
+        if text.count(old) != 1:
+            sys.exit(f"patch: {place} no longer has this line exactly once: {old.strip().splitlines()[0]}")
+        text = text.replace(old, new)
+    path.write_text(text + end)
+    py_compile.compile(str(path), doraise=True)
+
+
+if (ROOT / "tools/board_file_tool.py").exists():
+    sys.exit("patch: tools/board_file_tool.py is already there")
+for name in ("board_files.py", "board_files_reader.py"):
+    shutil.copy(pathlib.Path(__file__).with_name(name), ROOT / "gateway" / name)
+    py_compile.compile(str(ROOT / "gateway" / name), doraise=True)
+
+# The tool, on Hermes' fixed list of tool modules, and its toolset.
+change("tools/registry.py", ("_TOOL_MODULES: tuple[str, ...] = (\n", '_TOOL_MODULES: tuple[str, ...] = (\n    "tools.board_file_tool",\n'))
+(ROOT / "tools/board_file_tool.py").write_text('''"""board_file: agentglob/board-files/README.md. Listed only when gateway.board_files is set."""
+from gateway.board_files import SCHEMA, TOOL, TOOLSET, enabled, run
+from tools.registry import no_cache_check_fn, registry
+
+registry.register(name=TOOL, toolset=TOOLSET, schema=SCHEMA, check_fn=no_cache_check_fn(enabled),
+                  handler=lambda args, **kw: run(args))
+''')
+py_compile.compile(str(ROOT / "tools/board_file_tool.py"), doraise=True)
+change("tools/toolsets.py", end='''
+
+TOOLSETS["board_files"] = _ts("PDF files shared by the members of a board (gateway.board_files)", ["board_file"])
+''')
+change("tools/deferral.py", ('    if name in ("subscriber_note", "owner_report") and',
+                             '    if name in ("subscriber_note", "owner_report", "board_file") and'))
+
+# The tools of a chat turn, and the short list of a limited person.
+change("gateway/run_turn.py", (
+    "        from gateway import limited_users, subscriber_notes\n"
+    "        return subscriber_notes.with_toolset(source, limited_users.turn_toolsets(self, source, enabled)), disabled\n",
+    "        from gateway import board_files, limited_users, subscriber_notes\n"
+    "        return board_files.with_toolset(source, subscriber_notes.with_toolset(\n"
+    "            source, limited_users.turn_toolsets(self, source, enabled))), disabled\n"))
+change("gateway/limited_users.py", (
+    "    return _agentglob_tool_names() | tool_names()\n",
+    "    from gateway import board_files\n"
+    "    return _agentglob_tool_names() | tool_names() | board_files.tool_names()\n"))
+
+# The PDFs of a member, before the turn. Commands come first: a refused one keeps nothing.
+change("gateway/run_inbound.py", (
+    "        if not is_internal and (_refused := limited_users.command_refusal(event)) is not None:\n"
+    "            return _refused\n",
+    "        if not is_internal and (_refused := limited_users.command_refusal(event)) is not None:\n"
+    "            return _refused\n"
+    "        if not is_internal:\n"
+    "            from gateway import board_files\n"
+    "            await asyncio.to_thread(board_files.receive, source, event)\n"))
+
+# The lock: every tool call, everything that goes out on WhatsApp, and /new, which opens it.
+change("agent/tool_executor.py", (
+    '        block_message, block_error_type = limited_users.call_refusal(ref.name, ref.args), "limited_user"\n',
+    '        block_message, block_error_type = limited_users.call_refusal(ref.name, ref.args), "limited_user"\n'
+    "    if block_message is None:\n"
+    "        from gateway import board_files\n"
+    '        block_message, block_error_type = board_files.call_refusal(ref.name, ref.args), "board_files"\n'))
+change("plugins/platforms/whatsapp_cloud/adapter.py", (
+    '        """POST one /messages payload. Returns ``(response messages[], None)`` or ``([], error)``."""\n',
+    '        """POST one /messages payload. Returns ``(response messages[], None)`` or ``([], error)``."""\n'
+    "        from gateway import board_files\n"
+    "        payload = board_files.outgoing(payload)\n"
+    "        if payload is None:\n"
+    '            return [], "held back: no web addresses in this chat"\n'))
+change("gateway/slash_commands_session.py", (
+    '        return EphemeralReply(f"{body}{_tip_line}")\n',
+    "        from gateway import board_files\n"
+    "        board_files.new_chat(source)\n"
+    '        return EphemeralReply(f"{body}{_tip_line}")\n'))
+
+change("agent/system_prompt.py", (
+    "    volatile_parts: list[str] = [skills_prompt, *_memory_parts(agent), _subscriber_note()]\n",
+    "    from gateway.board_files import prompt_part as _board_files\n"
+    "    volatile_parts: list[str] = [skills_prompt, *_memory_parts(agent), _subscriber_note(), _board_files()]\n"))
+print("patch: ok")

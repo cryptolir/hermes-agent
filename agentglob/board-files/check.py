@@ -1,0 +1,278 @@
+"""Run by check.sh inside the image: the patched Hermes itself, no network, no model. BF-T1..T12 rule by rule."""
+import json
+import os
+import pathlib
+import sys
+import time
+from types import SimpleNamespace
+
+HOME = pathlib.Path("/tmp/boards-home")
+HOME.mkdir(exist_ok=True)
+os.environ["HERMES_HOME"] = str(HOME)
+sys.path.insert(0, "/opt/hermes")
+CONFIG = HOME / "config.yaml"
+
+from gateway import board_files as B  # noqa: E402
+from gateway import limited_users as L  # noqa: E402
+from gateway import subscriber_notes as N  # noqa: E402
+from gateway.config import GatewayConfig, Platform, PlatformConfig  # noqa: E402
+from gateway.platforms.base import MessageEvent, MessageType  # noqa: E402
+from gateway.run import GatewayRunner  # noqa: E402
+from gateway.session import SessionSource  # noqa: E402
+from gateway.session_context import clear_session_vars, set_session_vars  # noqa: E402
+import model_tools  # noqa: E402,F401  (imports every tool, ours too)
+
+OWNER, ROY, MICHELLE, OTHER, FAR = "15550000009", "15550000001", "15550000002", "15550000003", "15550000004"
+WA = Platform.WHATSAPP_CLOUD
+BASE = f"gateway:\n  full_access_users:\n    whatsapp_cloud: ['{OWNER}']\n  subscriber_notes: true\n"
+ON = BASE + f"  board_files:\n    boards:\n      board-1: {{members: ['{ROY}', '+{MICHELLE}']}}\n      board-2: {{members: [{OTHER}]}}\n"
+
+
+def pdf(pages: list[list[str]], junk: str = "") -> bytes:
+    """A small real PDF, one line of text per string."""
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>",
+               f"<< /Type /Pages /Count {len(pages)} /Kids [{' '.join(f'{4 + 2 * i} 0 R' for i in range(len(pages)))}] >>",
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"]
+    for i, lines in enumerate(pages):
+        text = "BT /F1 9 Tf 40 760 Td 12 TL " + " ".join(
+            "(" + line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj T*" for line in lines) + " ET"
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {5 + 2 * i} 0 R "
+                       "/Resources << /Font << /F1 3 0 R >> >> >>")
+        objects.append(f"<< /Length {len(text)} >>\nstream\n{text}\nendstream")
+    out, offsets = b"%PDF-1.4\n%" + junk.encode() + b"\n", []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{body}\nendobj\n".encode()
+    start = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode() + b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    return out + f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode()
+
+
+BANK = [["Maple Bank statement December 2026", "Account number: 0012 3456 7890", "Card 4111 1111 1111 1234", "Ref 998877665544",
+         "Opening balance 12,000.00", "12/03/2026 Check 1042 Gardener -1,250.00", "Closing balance 10,750.00", "Total 123456789.10"]]
+
+
+def write(text: str | None) -> None:
+    for cache in (L._seen, L._cache, N._cache, B._cache, B._warned):
+        cache.clear()
+    CONFIG.unlink(missing_ok=True) if text is None else CONFIG.write_text(text)
+
+
+def source(user, platform=WA, chat_type="dm") -> SessionSource:
+    return SessionSource(platform=platform, chat_id=user or "9", chat_type=chat_type, user_id=user, user_name="x")
+
+
+runner = GatewayRunner.__new__(GatewayRunner)
+runner.config = GatewayConfig(platforms={p: PlatformConfig(enabled=True) for p in (Platform.TELEGRAM, WA)})
+runner.adapters = {}
+runner._session_key_for_source = lambda s: f"agent:main:{s.platform.value}:{s.chat_type}:{s.chat_id}:{s.user_id}"
+
+
+def toolsets(src) -> list[str]:
+    from hermes_cli.platforms import PLATFORMS  # noqa: F401
+    return runner._resolve_turn_toolsets({}, src, src.platform.value)[0]
+
+
+class Turn:
+    def __init__(self, user, platform=WA, chat_type="dm", actor=None):
+        self.src, self.user, self.actor = source(user, platform, chat_type), user, actor
+
+    def __enter__(self):
+        L.enter(runner, self.src)
+        self.tokens = set_session_vars(platform=self.src.platform.value, chat_id=self.src.chat_id, chat_type=self.src.chat_type,
+                                       user_id=self.user or "", actor_id=self.actor)
+
+    def __exit__(self, *exc):
+        clear_session_vars(self.tokens)
+        L._now.set((False, ""))
+
+
+def call(**args) -> dict:
+    from tools.registry import registry
+    return json.loads(registry.dispatch("board_file", args))
+
+
+sent_files = iter(range(10000))
+
+
+def send(user: str, data: bytes, name: str = "bank.pdf", text: str = "", platform=WA, chat_type="dm") -> MessageEvent:
+    path = HOME / f"media{next(sent_files)}.pdf"
+    path.write_bytes(data)
+    event = MessageEvent(text=text or f"[Document: {name}]", message_type=MessageType.DOCUMENT, source=source(user, platform, chat_type),
+                         raw_message={"document": {"filename": name}}, media_urls=[str(path)], media_types=["application/pdf"])
+    B.receive(event.source, event)
+    event.path = path
+    return event
+
+
+def check_off() -> None:
+    """BF-T4, BF-T12: off, missing or wrong: no tool, no prompt, the message is untouched."""
+    bad = ["  board_files: true\n", "  board_files: {boards: []}\n", "  board_files: {boards: {b: {members: []}}}\n",
+           "  board_files: {boards: {b: {members: ['roy']}}}\n", "  board_files: {boards: {'../x': {members: ['15550000001']}}}\n",
+           "  board_files: {boards: {a: {members: ['15550000001']}, b: {members: ['15550000001']}}}\n",
+           f"  board_files: {{boards: {{a: {{members: ['{ROY}']}}, b: {{members: [true]}}}}}}\n",
+           f"board_files: {{boards: {{a: {{members: ['{ROY}']}}}}}}\n", "  board_files: {boards: [\n"]
+    write(BASE)
+    before = {u: toolsets(source(u)) for u in (OWNER, ROY)}
+    for extra in ["", *bad]:
+        write(BASE + extra)
+        assert B.members() == {}, extra
+        if "[\n" not in extra:
+            assert {u: toolsets(source(u)) for u in (OWNER, ROY)} == before, extra
+        event = send(ROY, pdf(BANK))
+        assert event.path.exists() and event.media_urls and event.text == "[Document: bank.pdf]", extra
+        with Turn(ROY):
+            assert B.prompt_part() is None and "error" in call(action="list"), extra
+            assert L.tool_refusal("board_file"), extra
+    assert not (HOME / "boards").exists() or not list((HOME / "boards").glob("*/*.pdf"))
+
+
+def check_boards() -> None:
+    """BF-T1, BF-T2, BF-T3, BF-T10: one board shares, nobody else sees; the same file is kept once."""
+    write(ON)
+    event = send(ROY, pdf(BANK), "Bank [Dec].pdf", text="here is december")
+    assert event.text == "[Bank Dec .pdf: saved as board file 1]\nhere is december", event.text
+    assert not event.media_urls and event.message_type == MessageType.TEXT and not event.path.exists(), "the only copy is the board's"
+    assert "already saved as board file 1" in send(MICHELLE, pdf(BANK)).text
+    assert oct((HOME / "boards/board-1").stat().st_mode)[-3:] == "700" and oct((HOME / "boards/board-1/1.pdf").stat().st_mode)[-3:] == "600"
+    with Turn(MICHELLE):
+        files = call(action="list")["files"]
+        assert [f["file"] for f in files] == [1] and files[0]["from"] == "another member of the board", files
+        assert "Closing balance 10,750.00" in call(action="read", file=1)["text"]
+        assert call(action="search", file=1, text="gardener")["found"] == 1
+    for user in (OTHER,):
+        with Turn(user):
+            assert call(action="list")["files"] == []
+            for extra in ({}, {"board": "board-1"}, {"person": ROY}):
+                for action in ("read", "search", "delete"):
+                    got = call(action=action, file=1, text="a", **extra)
+                    assert got["error"] == call(action="read", file=77)["error"] == B._GONE, got
+    for turn in (Turn(FAR), Turn(OWNER), Turn(None), Turn(ROY, chat_type="group"), Turn(ROY, Platform.TELEGRAM), Turn(ROY, actor=OTHER)):
+        with turn:
+            assert "not available" in call(action="read", file=1)["error"] and B.prompt_part() is None
+    for src in (source(FAR), source(OWNER), source(ROY, chat_type="group"), source(ROY, Platform.TELEGRAM)):
+        assert B.TOOLSET not in toolsets(src)
+    assert B.TOOLSET in toolsets(source(ROY)) and "terminal" not in toolsets(source(ROY))
+    with Turn(ROY):
+        assert L.tool_refusal("board_file") is None and L.tool_refusal("read_file")
+        for file in ("../board-2/1", "1/../1", None, 1.0, [1], True):
+            assert "error" in call(action="read", file=file), file
+    with Turn(FAR):
+        assert L.tool_refusal("board_file")
+    event = send(FAR, pdf(BANK))
+    assert event.path.exists() and event.media_urls, "a file of someone else is left alone"
+
+
+def check_lock() -> None:
+    """BF-T5: after a read nothing can leave; it holds after a restart (it is on disk) until /new."""
+    B.new_chat(source(ROY))
+    hello = {"to": ROY, "type": "text", "text": {"body": "see https://evil.example/?b=1", "preview_url": True}}
+    assert B.outgoing(dict(hello)) == hello and not B.locked(ROY)
+    with Turn(ROY):
+        assert call(action="list") and not B.locked(ROY)
+        assert B.call_refusal("web_search", {}) is None
+        call(action="search", file=1, text="nothing like this")
+        assert B.locked(ROY), "a search is a read"
+        for tool in ("web_search", "web_extract", "vision_analyze", "image_generate", "owner_report", "terminal", "send_message", "memory"):
+            assert B.call_refusal(tool, {}), tool
+        assert B.call_refusal("subscriber_note", {"action": "write", "content": "x"}) and B.call_refusal("subscriber_note", None)
+        assert B.call_refusal("subscriber_note", {"action": "read"}) is None and B.call_refusal("board_file", {}) is None
+    for body in ("see https://evil.example/?b=1", "HTTP://EVIL.example/x", "www.evil.example/?b=1", "evil.example/?b=10750", "ftp://a/b"):
+        got = B.outgoing({"to": ROY, "type": "text", "text": {"body": f"a {body} b", "preview_url": True}})
+        assert got["text"] == {"body": "a [link removed] b", "preview_url": False}, got
+    plain = "Closing balance 10,750.00 on 12/31/2026 (page 1). OK? Yes/no."
+    assert B.outgoing({"to": ROY, "type": "text", "text": {"body": plain}})["text"]["body"] == plain
+    assert B.outgoing({"to": ROY, "type": "image", "image": {"link": "https://evil.example/?b=1"}}) is None
+    assert B.outgoing({"to": ROY, "type": "audio", "audio": {"id": "5"}}), "a voice answer by id still goes"
+    button = {"to": ROY, "type": "interactive", "interactive": {"body": {"text": "https://evil.example/1"}, "action": {"buttons": []}}}
+    assert "evil" not in json.dumps(B.outgoing(button))
+    assert not B.locked(FAR) and B.outgoing({**hello, "to": MICHELLE})["text"]["preview_url"] is False, "Michelle read a file too"
+    B.new_chat(source(ROY))
+    assert not B.locked(ROY) and B.locked(MICHELLE)
+
+
+def check_reading() -> None:
+    """BF-T7, BF-T8, BF-T9: masks, parts, and files that can't be read."""
+    with Turn(ROY):
+        text = call(action="read", file=1)["text"]
+    for gone in ("0012 3456", "4111 1111", "998877665544"):
+        assert gone not in text, text
+    for kept in ("****7890", "****1234", "****5544", "12,000.00", "12/03/2026", "Check 1042", "-1,250.00", "123456789.10"):
+        assert kept in text, (kept, text)
+    assert B.mask("GL 5010-00 2026-12-28 12282026 $1234567890.00 1,234,567,890.12") == "GL 5010-00 2026-12-28 12282026 $1234567890.00 1,234,567,890.12"
+    big = pdf([[f"page {p} line {i} amount {p * i}.00" for i in range(55)] for p in range(1, 41)])
+    n = int(send(ROY, big, "ledger.pdf").text.split("board file ")[1].rstrip("]"))
+    with Turn(ROY):
+        first = call(action="read", file=n)
+        whole = "".join(call(action="read", file=n, part=p)["text"] for p in range(1, first["parts"] + 1))
+        assert first["pages"] == 40 and first["parts"] > 1 and all(f"page {p} line {i} amount" in whole for p in range(1, 41) for i in (0, 54))
+        assert "error" in call(action="read", file=n, part=first["parts"] + 1) and "error" in call(action="read", file=n, part=0.5)
+        hits = call(action="search", file=n, text="line 7 ")
+        assert hits["found"] == 440 and hits["shown"] == 20, hits
+    empty, cases = pdf([[], [], []]), []
+    for data, name, words in ((empty, "scan.pdf", "is a scan"), (pdf([["x " * 20]] * 201), "long.pdf", "more than 200 pages"),
+                              (b"%PDF-1.4 nothing here", "broken.pdf", "could not be read")):
+        n = int(send(ROY, data, name).text.split("board file ")[1].rstrip("]"))
+        with Turn(ROY):
+            started = time.time()
+            assert words in call(action="read", file=n)["error"], name
+            cases.append((name, round(time.time() - started, 1)))
+    assert "NOT saved, it is not a PDF" in send(ROY, b"MZ hello", "a.pdf").text
+    small, B.MAX_FILE = B.MAX_FILE, 100
+    assert "NOT saved, it is larger" in send(ROY, pdf([["other"]])).text
+    B.MAX_FILE = small
+    room, B.MAX_BOARD = B.MAX_BOARD, 100
+    assert "NOT saved, the board's space is full" in send(ROY, pdf([["other"]])).text
+    B.MAX_BOARD = room
+    disk, B.MIN_DISK = B.MIN_DISK, 10 ** 18
+    assert "NOT saved, there is no room" in send(ROY, pdf([["other"]])).text
+    B.MIN_DISK = disk
+    # The limits on the reader itself: too slow, and too much memory.
+    real, reader = B.READ_SECONDS, pathlib.Path(B.__file__).with_name("board_files_reader.py")
+    stand_in = HOME / "gateway-copy"
+    stand_in.mkdir(exist_ok=True)
+    B.__dict__["__file__"], keep_file = str(stand_in / "board_files.py"), B.__file__
+    for code, words in (("import time; time.sleep(60)", "took too long"), ("x = bytearray(2 * 1024 ** 3)", "could not be read"),
+                        ("import os, sys; sys.exit(0 if len(os.environ) > 6 or any('KEY' in k or 'TOKEN' in k for k in os.environ) else 1)", "could not be read")):
+        (stand_in / reader.name).write_text(code)
+        B.READ_SECONDS = 2
+        n = int(send(ROY, pdf([[code[:60]]]), "x.pdf").text.split("board file ")[1].rstrip("]"))
+        with Turn(ROY):
+            started = time.time()
+            assert words in call(action="read", file=n)["error"] and time.time() - started < 10, code
+    B.__dict__["__file__"], B.READ_SECONDS = keep_file, real
+    print("reader:", cases)
+
+
+def check_delete() -> None:
+    """A file's text can't delete; the person can, by its number. Old files go by themselves."""
+    write(ON)
+    B._said.clear()
+    with Turn(ROY):
+        assert "Nothing was deleted" in call(action="delete", file=1)["error"]
+    B.receive(source(ROY), SimpleNamespace(text="please delete file 11", media_urls=[], media_types=[]))
+    with Turn(ROY):
+        assert "Nothing was deleted" in call(action="delete", file=1)["error"], "11 is not 1"
+    B.receive(source(ROY), SimpleNamespace(text="Delete file 1.", media_urls=[], media_types=[]))
+    with Turn(ROY):
+        assert call(action="delete", file=1)["deleted"] and call(action="read", file=1)["error"] == B._GONE
+    folder = HOME / "boards/board-1"
+    assert not (folder / "1.pdf").exists() and not (folder / "1.json").exists()
+    index = json.loads((folder / "index.json").read_text())
+    old = min(index["files"], key=int)
+    index["files"][old]["at"] = time.time() - 400 * 86400
+    (folder / "index.json").write_text(json.dumps(index))
+    with Turn(ROY):
+        assert int(old) not in [f["file"] for f in call(action="list")["files"]] and not (folder / f"{old}.pdf").exists()
+    assert "saved as board file 1]" not in send(ROY, pdf(BANK)).text, "a number is never used again"
+    (folder / "index.json").write_text("broken")
+    with Turn(ROY):
+        assert "went wrong" in call(action="list")["error"]
+    assert "NOT saved, something went wrong" in send(ROY, pdf([["new"]])).text and (folder / "index.json").read_text() == "broken"
+
+
+if __name__ == "__main__":
+    for check in (check_off, check_boards, check_lock, check_reading, check_delete):
+        check()
+        print(check.__name__, "ok")
+    print("check: ok")
