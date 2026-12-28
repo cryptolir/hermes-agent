@@ -230,7 +230,7 @@ def check_reading() -> None:
         hits = call(action="search", file=n, text="line 7 ")
         assert hits["found"] == 40 and hits["shown"] == 20, hits
     empty, cases = pdf([[], [], []]), []
-    for data, name, words in ((empty, "scan.pdf", "is a scan"), (pdf([["x " * 20]] * 201), "long.pdf", "more than 200 pages"),
+    for data, name, words in ((empty, "scan.pdf", "is a scan"), (pdf([["x " * 20]] * 201), "long.pdf", "too long to read here"),
                               (b"%PDF-1.4 nothing here", "broken.pdf", "could not be read")):
         n = int(send(ROY, data, name).text.split("board file ")[1].rstrip("]"))
         with Turn(ROY):
