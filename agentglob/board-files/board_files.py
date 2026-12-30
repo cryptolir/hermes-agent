@@ -45,7 +45,7 @@ MAX_HITS = 20
 READ_SECONDS = 120
 READ_MEMORY = 768 * 1024 * 1024
 # What a locked chat may still use. subscriber_note only to read: a note lives on in the next chat.
-LOCKED_TOOLS = frozenset({TOOL, "todo", "clarify", "text_to_speech", "subscriber_note"})
+LOCKED_TOOLS = frozenset({TOOL, "board_task", "todo", "clarify", "text_to_speech", "subscriber_note"})
 LOCKED = ("Not available in a chat where a board file was read, so its numbers can't leave the chat. "
           "The person can send /new to start a new chat.")
 
@@ -176,12 +176,13 @@ def with_toolset(source: Any, toolsets: list) -> list:
 
 def tool_names() -> set[str]:
     """Added to the short list of a limited person who is a member."""
-    return {TOOL} if _current() else set()
+    return {TOOL, "board_task"} if _current() else set()
 
 
 def prompt_part() -> Optional[str]:
     try:
-        return PROMPT if _current() else None
+        from gateway.board_tasks import PROMPT as tasks
+        return f"{PROMPT}\n\n{tasks}" if _current() else None
     except Exception:
         logger.debug("board files prompt not loaded", exc_info=True)
         return None
@@ -247,12 +248,14 @@ def _purge_all() -> None:
     """Once a day, on any message: also a board that is quiet or no longer in the config."""
     if time.time() - _purged[0] < 86400 or not _root().is_dir():
         return
+    from gateway import board_tasks
     _purged[0] = time.time()
     for folder in _root().iterdir():
         if _NAME.fullmatch(folder.name):
             try:
                 with _store:
                     _purge(folder.name, _index(folder.name))
+                    board_tasks.purge(folder.name)
             except Exception:
                 logger.exception("board_file: old files of a board could not be removed")
 
@@ -313,7 +316,11 @@ def receive(source: Any, event: Any) -> None:
     words, name = _own_words(text, filename), _clean_name(filename)
     if len(_said) > 2000:
         _said.clear()
-    _said[user] = words
+    # Their own words only: not a forwarded message, and of a file only what they wrote under it (the adapter puts the
+    # content of a text file in the message).
+    context = raw.get("context") if isinstance(raw, dict) else None
+    forwarded = isinstance(context, dict) and (context.get("forwarded") or context.get("frequently_forwarded"))
+    _said[user] = "" if forwarded else str(document.get("caption") or "") if document else words
     urls, types = list(getattr(event, "media_urls", None) or ()), list(getattr(event, "media_types", None) or ())
     lines, left = [], []
     for i, url in enumerate(urls):
@@ -509,7 +516,7 @@ def _run(user: str, board: str, args: dict) -> dict:
         raise Refused(_GONE)
     if action == "delete":
         # A file's text could ask for this, so the person's own words must hold the number.
-        if not re.search(rf"\b(?:delete|remove|erase)\b[^.\n]{{0,60}}(?<!\d){number}(?!\d)", _said.get(user, ""), re.I):
+        if not re.search(rf"\b(?:delete|remove|erase)\b(?:(?!\btasks?\b)[^.\n]){{0,60}}(?<!\d){number}(?!\d)", _said.get(user, ""), re.I):
             raise Refused(f"Nothing was deleted. Ask the person to write: delete file {number}")
         with _store:
             index = _index(board)

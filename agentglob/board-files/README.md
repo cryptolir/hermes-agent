@@ -29,7 +29,20 @@ only. It needs the `limited-users` and `subscriber-notes` layers.
   access can open the files with other tools and `/resume` an old chat, so keep members off that list; a voice
   answer is made by the voice provider, which then hears the numbers.
 
-Log lines hold the file number, sizes and a key; never a number, a file name or text.
+## Tasks
+
+`board_task` (`board_tasks.py`): one task list per board, for the same members, in `boards/<board>/tasks.json`. A task has
+a date, steps with their own dates, notes (who and when) and "done". Code works out what is late (New York time).
+
+- **Share.** A task is between the members until one of them writes "share task 3" in their own message. Then
+  `python -m gateway.board_tasks <board>` (as the gateway's user) prints it (title, dates, steps; no notes, no names, no web
+  addresses) for the daily update in the group. A task made or changed in a locked chat is never shared.
+- **Delete** needs "delete task 3" in the person's own message. A forwarded message or a file's text is not their word. Done tasks go after 13 months.
+- **The lock travels.** A task written in a locked chat locks the chat of whoever opens it with `show`; `list` leaves its title out: a PDF's hidden text can't
+  move to the other member's open chat inside a task.
+- The Agent can't write first on a date. It names due tasks when a member writes.
+
+Log lines hold the file or task number, sizes and a key; never a number, a file name or text.
 
 Checks: `check.sh <image>`, or `check.sh --on <image with the layers below>` without a build. `check_turn.py` runs
 the real gateway with a PDF that asks for the balance to be sent out.

@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ CONFIG = HOME / "config.yaml"
 
 from gateway import board_files as B  # noqa: E402
 from gateway import board_files_reader as R  # noqa: E402
+from gateway import board_tasks as T  # noqa: E402
 from gateway import limited_users as L  # noqa: E402
 from gateway import subscriber_notes as N  # noqa: E402
 from gateway.config import GatewayConfig, Platform, PlatformConfig  # noqa: E402
@@ -89,9 +91,17 @@ class Turn:
         L._now.set((False, ""))
 
 
-def call(**args) -> dict:
+def call(tool="board_file", **args) -> dict:
     from tools.registry import registry
-    return json.loads(registry.dispatch("board_file", args))
+    return json.loads(registry.dispatch(tool, args))
+
+
+def task(**args) -> dict:
+    return call("board_task", **args)
+
+
+def says(user: str, text: str) -> None:
+    B.receive(source(user), SimpleNamespace(text=text, media_urls=[], media_types=[]))
 
 
 sent_files = iter(range(10000))
@@ -125,7 +135,7 @@ def check_off() -> None:
         assert event.path.exists() and event.media_urls and event.text == "[Document: bank.pdf]", extra
         with Turn(ROY):
             assert B.prompt_part() is None and "error" in call(action="list"), extra
-            assert L.tool_refusal("board_file"), extra
+            assert L.tool_refusal("board_file") and L.tool_refusal("board_task") and "error" in task(action="list"), extra
     assert not (HOME / "boards").exists() or not list((HOME / "boards").glob("*/*.pdf"))
 
 
@@ -326,8 +336,113 @@ def check_delete() -> None:
     assert "NOT saved, something went wrong" in send(ROY, pdf([["new"]])).text and (folder / "index.json").read_text() == "broken"
 
 
+def check_tasks() -> None:
+    """BF-T16..T21: one list per board, dates by code, share and delete only on the person's own words, the lock travels."""
+    write(ON)
+    for user in (ROY, MICHELLE, OTHER):
+        B.new_chat(source(user))
+    real, T._today = T._today, lambda: T.date(2027, 1, 14)
+    path = HOME / "boards/board-1/tasks.json"
+    with Turn(ROY):
+        assert L.tool_refusal("board_task") is None and "## Board tasks" in B.prompt_part()
+        made = task(action="add", title="Alarm\ninspection", steps=[{"title": "Buildings A to C", "due": "2027-01-11"}, {"title": "Make-up day", "due": "2027-01-15"}])
+        assert made["task"] == 1 and made["title"] == "Alarm inspection" and made["today"] == "2027-01-14", made
+        assert made["late"] and made["next_due"] == "2027-01-11" and made["steps"][0]["late"] and not made["steps"][1]["late"], made
+        before = path.read_bytes()
+        for bad in ({"title": ""}, {"title": "x" * 161}, {"title": "x", "due": "Friday"}, {"title": "x", "steps": "a"}, {"title": "x", "steps": [{"due": "2027-01-01"}]}, {}):
+            assert "error" in task(action="add", **bad), bad
+        for bad in ({"step": 3}, {"step": 0}, {"step": True}, {"status": "gone"}, {"note": "n" * 601}, {"title": "new", "due": "x"}, {"steps": [{"title": "s"}] * 29}):
+            assert "error" in task(action="update", task=1, **bad), bad
+        assert path.read_bytes() == before, "a refused change saves nothing"
+    assert oct(path.stat().st_mode)[-3:] == "600"
+    with Turn(MICHELLE):
+        got = task(action="update", task=1, step=1, status="done", note="PM: all units in A to C done")
+        assert got["steps_done"] == "1 of 2" and got["next_due"] == "2027-01-15" and not got["late"], got
+        assert got["from"] == "another member of the board" and got["notes"][0]["from"] == "this person", got
+        assert [t["task"] for t in task(action="list")["tasks"]] == [1] and not B.locked(MICHELLE)
+    for user, words in ((OTHER, None), (FAR, "not available"), (OWNER, "not available")):
+        with Turn(user):
+            for action in ("show", "update", "delete"):
+                got = task(action=action, task=1, board="board-1", note="x")["error"]
+                assert got == T._GONE if words is None else words in got, (user, got)
+            assert task(action="list").get("tasks", []) == []
+    for turn in (Turn(ROY, chat_type="group"), Turn(ROY, Platform.TELEGRAM), Turn(ROY, actor=OTHER)):
+        with turn:
+            assert "not available" in task(action="list")["error"]
+    # Shared only on their own words. The daily update gets no notes and no names.
+    for words in ("what is open?", "don't share task 1", "share price dropped", "share task 11", "Here is a PDF I want to share"):
+        says(ROY, words)
+        with Turn(ROY):
+            assert "Nothing was shared" in task(action="update", task=1, share=True)["error"], words
+            assert "Nothing was shared" in task(action="add", title="x", share=True)["error"], words
+    # A forwarded message, and the content of a text file, are not their word.
+    for raw, text in (({"context": {"forwarded": True}}, "share task 1"), ({"document": {"filename": "a.txt", "caption": "see"}}, "share task 1")):
+        B.receive(source(ROY), SimpleNamespace(text=text, raw_message=raw, media_urls=[], media_types=[]))
+        with Turn(ROY):
+            assert "Nothing was shared" in task(action="update", task=1, share=True)["error"], raw
+    assert T.shared("board-1") == []
+    says(ROY, "Please share task 1 in the daily update")
+    with Turn(ROY):
+        assert task(action="update", task=1, share=True)["shared"]
+    says(OTHER, "share task 1")
+    with Turn(OTHER):
+        task(action="add", title="other board")
+        assert task(action="update", task=1, share=True)["shared"]
+    ran = subprocess.run([sys.executable, "-m", "gateway.board_tasks", "board-1"], cwd="/opt/hermes", capture_output=True, text=True)
+    out = ran.stdout
+    assert ran.returncode == 0 and "other board" not in out, ran
+    assert subprocess.run([sys.executable, "-m", "gateway.board_tasks", "board-9"], cwd="/opt/hermes", capture_output=True).returncode
+    assert "Alarm inspection" in out and "PM:" not in out and "from" not in out and B._key(ROY) not in out, out
+    with Turn(MICHELLE):
+        assert not task(action="update", task=1, share=False)["shared"] and T.shared("board-1") == []
+    says(ROY, "share task 1")
+    with Turn(ROY):
+        assert task(action="update", task=1, share=True)["shared"]
+        assert task(action="update", task=1, title="see https://evil.example/x", due="")["shared"] and "evil" not in json.dumps(T.shared("board-1"))
+    # A task written after a file was read locks whoever opens it, and nobody else.
+    send(ROY, pdf([["notice: roof work on 01/20/2027 for all"]]), "notice.pdf")
+    with Turn(ROY):
+        n = call(action="list")["files"][-1]["file"]
+        assert "roof work" in call(action="read", file=n)["text"] and B.call_refusal("board_task", {}) is None
+        assert task(action="add", title="Roof work", due="2027-01-20")["task"] == 2
+        says(ROY, "share task 2")
+        assert "can't be shared" in task(action="update", task=2, share=True)["error"]
+        assert T.shared("board-1") and not task(action="update", task=1, title="balance 10,750.00")["shared"] and T.shared("board-1") == []
+    with Turn(MICHELLE):
+        rows = json.dumps(task(action="list"))
+        assert "Roof work" not in rows and "10,750" not in rows and "2027-01-20" in rows and not B.locked(MICHELLE), rows
+        assert task(action="show", task=2)["title"] == "Roof work" and B.locked(MICHELLE), "the lock travels with the task"
+        assert "Roof work" in json.dumps(task(action="list"))
+    B.new_chat(source(MICHELLE))
+    with Turn(MICHELLE):
+        done = task(action="update", task=2, status="done", due="")
+        assert done["due"] == "2027-01-20" and not done["late"], "an empty text does not lose a date"
+        assert task(action="update", task=2, due="none")["due"] == ""
+        assert B.locked(MICHELLE)
+    # Delete: their own words with the number.
+    for words in ("delete it", "delete task 11", "do not delete task 1", "delete file 1", "remove the reminder of January 1"):
+        says(ROY, words)
+        with Turn(ROY):
+            assert "Nothing was deleted" in task(action="delete", task=1)["error"], words
+    says(ROY, "delete task 1")
+    with Turn(ROY):
+        assert "Nothing was deleted" in call(action="delete", file=1)["error"], "a task is not a file"
+        assert task(action="delete", task=1)["deleted"] and task(action="show", task=1)["error"] == T._GONE
+        assert task(action="add", title="next")["task"] == 3, "a number is never used again"
+    data = json.loads(path.read_text())
+    data["tasks"]["2"]["changed"] = data["tasks"]["3"]["changed"] = time.time() - 400 * 86400
+    path.write_text(json.dumps(data))
+    B._purged[0] = 0
+    says(FAR, "hi")
+    assert list(json.loads(path.read_text())["tasks"]) == ["3"], "old done tasks go, open ones stay"
+    path.write_text("broken")
+    with Turn(ROY):
+        assert "went wrong" in task(action="add", title="x")["error"] and path.read_text() == "broken"
+    T._today = real
+
+
 if __name__ == "__main__":
-    for check in (check_off, check_boards, check_lock, check_reading, check_delete):
+    for check in (check_off, check_boards, check_lock, check_reading, check_tasks, check_delete):
         check()
         print(check.__name__, "ok")
     print("check: ok")
