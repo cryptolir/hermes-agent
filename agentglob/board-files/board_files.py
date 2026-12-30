@@ -316,7 +316,11 @@ def receive(source: Any, event: Any) -> None:
     words, name = _own_words(text, filename), _clean_name(filename)
     if len(_said) > 2000:
         _said.clear()
-    _said[user] = words
+    # Their own words only: not a forwarded message, and of a file only what they wrote under it (the adapter puts the
+    # content of a text file in the message).
+    context = raw.get("context") if isinstance(raw, dict) else None
+    forwarded = isinstance(context, dict) and (context.get("forwarded") or context.get("frequently_forwarded"))
+    _said[user] = "" if forwarded else str(document.get("caption") or "") if document else words
     urls, types = list(getattr(event, "media_urls", None) or ()), list(getattr(event, "media_types", None) or ())
     lines, left = [], []
     for i, url in enumerate(urls):
@@ -512,7 +516,7 @@ def _run(user: str, board: str, args: dict) -> dict:
         raise Refused(_GONE)
     if action == "delete":
         # A file's text could ask for this, so the person's own words must hold the number.
-        if not re.search(rf"\b(?:delete|remove|erase)\b[^.\n]{{0,60}}(?<!\d){number}(?!\d)", _said.get(user, ""), re.I):
+        if not re.search(rf"\b(?:delete|remove|erase)\b(?:(?!\btasks?\b)[^.\n]){{0,60}}(?<!\d){number}(?!\d)", _said.get(user, ""), re.I):
             raise Refused(f"Nothing was deleted. Ask the person to write: delete file {number}")
         with _store:
             index = _index(board)

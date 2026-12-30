@@ -2,9 +2,11 @@
 
 Same members and same person check as board_files.py. One file per board, tasks.json. A task written in a locked
 chat (a PDF was read there) is marked: whoever opens it gets the lock too, or a PDF's hidden text could travel to the
-other member's open chat inside a task. Log lines hold the task number and a key, never words.
+other member's open chat inside a task. A marked task never goes in the daily update. Log lines hold the task number
+and a key, never words.
 
-``python -m gateway.board_tasks`` prints the open tasks a member shared for the daily update, and nothing else.
+``python -m gateway.board_tasks <board>`` prints the open tasks a member shared for the daily update, and nothing else.
+Run it as the user of the gateway.
 """
 import json
 import logging
@@ -42,7 +44,7 @@ SCHEMA = {
             "task": {"type": "integer", "description": "The number of the task, from 'list'."},
             "step": {"type": "integer", "description": "For update: the number of a step of this task."},
             "title": {"type": "string", "description": "Short: what has to happen."},
-            "due": {"type": "string", "description": "YYYY-MM-DD, or an empty text for no date."},
+            "due": {"type": "string", "description": "YYYY-MM-DD, or 'none' to take the date away."},
             "status": {"type": "string", "enum": ["open", "done"], "description": "For update. For list: which ones, open if left out."},
             "note": {"type": "string", "description": "News or a result, with who said it."},
             "steps": {"type": "array", "items": _STEP, "description": "For add and update: steps with their own dates."},
@@ -62,16 +64,17 @@ a yes, or when they ask for it, add it with its dates as steps, then say in one 
 3 days. Work out dates from the 'today' the tool gives.
 - You can't write to them first on a date. Say so if they ask for a reminder: you name due tasks when they write to you, \
 and a task they share is in the daily update in the group.
-- A task stays between the members unless one of them asks to share it. Don't put bank or account numbers in a task."""
+- A task stays between the members until one of them writes "share task" and its number. A task made in a chat where a \
+board file was read can't be shared. Don't put bank or account numbers in a task."""
 
 _GONE = "There is no task with that number. Use 'list' to see the tasks."
 
 
 def _path(board: str):
-    return B._folder(board) / "tasks.json"
+    return B._root() / board / "tasks.json"
 
 
-def _load(board: str) -> dict:
+def _load(board: str) -> dict:  # makes no folder: the export may run before the first task
     """{"next": n, "tasks": {"3": {...}}}. A damaged file stops everything, it is never started again."""
     try:
         found = json.loads(_path(board).read_text())
@@ -83,6 +86,7 @@ def _load(board: str) -> dict:
 
 
 def _save(board: str, data: dict) -> None:
+    B._folder(board)
     B._write(_path(board), json.dumps(data, ensure_ascii=False).encode())
 
 
@@ -112,7 +116,7 @@ def _text(value: Any, most: int, what: str) -> str:
 
 
 def _due(value: Any) -> str:
-    if value in (None, ""):
+    if value in (None, "", "none"):
         return ""
     try:
         return date.fromisoformat(value).isoformat()
@@ -148,15 +152,15 @@ def _short(number: str, task: dict) -> dict:
 def _full(number: str, task: dict, user: str) -> dict:
     who = lambda key: "this person" if key == B._key(user) else "another member of the board"  # noqa: E731
     return {**_short(number, task), "due": task["due"], "from": who(task["by"]),
-            "steps": [{"step": i, **s, "late": s["status"] == "open" and _late(s["due"])} for i, s in enumerate(task["steps"], 1)],
+            "steps": [{"step": i, **s, "late": task["status"] == s["status"] == "open" and _late(s["due"])} for i, s in enumerate(task["steps"], 1)],
             "notes": [{"on": n["on"], "from": who(n["by"]), "note": n["text"]} for n in task["notes"]]}
 
 
 def _asked(user: str, words: str, number: str) -> bool:
-    """The person's own last message, never the text of a file or a task."""
+    """"share task 3" in the person's own last message, never in the text of a file or a task."""
     said = B._said.get(user, "")
-    return bool(re.search(rf"\b(?:{words})\b", said, re.I)) and not re.search(r"\b(?:not|never|don.?t)\b", said, re.I) and (
-        not number or bool(re.search(rf"(?<!\d){number}(?!\d)", said)))
+    return bool(re.search(rf"\b(?:{words})\s+(?:the\s+)?task\s*(?:number|no\.?|#)?\s*{number}(?!\d)", said, re.I)) and not re.search(
+        r"\b(?:not|never|don.?t)\b", said, re.I)
 
 
 def run(args: Any) -> str:
@@ -180,9 +184,10 @@ def _run(user: str, board: str, args: dict) -> dict:
     if action == "list":
         want = args.get("status") or "open"
         found = {n: t for n, t in tasks.items() if t["status"] == want}
-        if any(t["file"] for t in found.values()):
-            B._lock(user)
-        return {**base, "tasks": sorted((_short(n, t) for n, t in found.items()), key=lambda t: (t["next_due"] or "9999", t["task"]))}
+        rows = [_short(n, t) for n, t in found.items()]
+        if not B.locked(user):  # words from a file chat stay out of an open chat; only 'show' brings them, with the lock
+            rows = [{**r, "title": "(from a chat with a board file: use show)"} if found[str(r["task"])]["file"] else r for r in rows]
+        return {**base, "tasks": sorted(rows, key=lambda t: (t["next_due"] or "9999", t["task"]))}
     if action == "add":
         if len(tasks) >= MAX_TASKS:
             raise B.Refused("The list is full; old tasks can be deleted.")
@@ -223,7 +228,7 @@ def _change(user: str, number: str, task: dict, args: dict, new: bool) -> None:
         place = task["steps"][step - 1]
     if args.get("title") is not None:
         place["title"] = _text(args["title"], MAX_TITLE, "The title")
-    if args.get("due") is not None:
+    if args.get("due"):  # models fill a field with "": that must not lose a date
         place["due"] = _due(args["due"])
     if args.get("status") is not None:
         if args["status"] not in ("open", "done"):
@@ -236,26 +241,29 @@ def _change(user: str, number: str, task: dict, args: dict, new: bool) -> None:
         if len(task["notes"]) >= MAX_NOTES:
             raise B.Refused("This task has too many notes; make a new task for what comes next.")
         task["notes"].append({"on": _today().isoformat(), "by": B._key(user), "text": _text(args["note"], MAX_NOTE, "The note")})
-    if args.get("share") is True and not task["share"]:
-        if not _asked(user, "share", ""):
-            raise B.Refused("Nothing was saved. A task goes in the group's daily update only when the person writes it: share this task")
-        task["share"] = True
-    elif args.get("share") is False:
-        task["share"] = False
     task["file"] = task["file"] or B.locked(user)
+    if task["file"] or args.get("share") is False:
+        task["share"] = False
+    if args.get("share") is True and not task["share"]:
+        if task["file"]:
+            raise B.Refused("Nothing was saved. A task made or changed in a chat where a board file was read can't be shared. After "
+                            "/new the person can make it again in their own words.")
+        if new or not _asked(user, "share", number):
+            raise B.Refused("Nothing was shared or saved. " + ("Add the task first, then ask the person to write: share task and its number"
+                            if new else f"Ask the person to write: share task {number}"))
+        task["share"] = True
     task["changed"] = time.time()
 
 
-def shared() -> list[dict]:
-    """For the daily update: open tasks that a member shared, without who and without notes."""
-    out = []
-    for board in sorted(set(B.members().values())):
-        for number, task in _load(board)["tasks"].items():
-            if task["share"] and task["status"] == "open":
-                out.append({**_short(number, task), "steps": task["steps"]})
-    return out
+def shared(board: str) -> list[dict]:
+    """For the daily update: open tasks of one board that a member shared, without who and without notes."""
+    if board not in B.members().values():
+        sys.exit("no such board in config.yaml")
+    tasks = [(n, t) for n, t in _load(board)["tasks"].items() if t["share"] and not t["file"] and t["status"] == "open"]
+    return [{**_short(n, t), "title": B._no_links(t["title"]), "steps": [{**s, "title": B._no_links(s["title"])} for s in t["steps"]]}
+            for n, t in tasks]
 
 
 if __name__ == "__main__":
-    json.dump(shared(), sys.stdout, ensure_ascii=False, indent=1)
+    json.dump(shared(sys.argv[1] if len(sys.argv) == 2 else ""), sys.stdout, ensure_ascii=False, indent=1)
     print()

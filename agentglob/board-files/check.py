@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -369,38 +370,63 @@ def check_tasks() -> None:
         with turn:
             assert "not available" in task(action="list")["error"]
     # Shared only on their own words. The daily update gets no notes and no names.
-    for words in ("what is open?", "don't share this one"):
+    for words in ("what is open?", "don't share task 1", "share price dropped", "share task 11", "Here is a PDF I want to share"):
         says(ROY, words)
         with Turn(ROY):
-            assert "Nothing was saved" in task(action="update", task=1, share=True)["error"], words
-    assert T.shared() == []
-    says(ROY, "Share this in the daily update")
+            assert "Nothing was shared" in task(action="update", task=1, share=True)["error"], words
+            assert "Nothing was shared" in task(action="add", title="x", share=True)["error"], words
+    # A forwarded message, and the content of a text file, are not their word.
+    for raw, text in (({"context": {"forwarded": True}}, "share task 1"), ({"document": {"filename": "a.txt", "caption": "see"}}, "share task 1")):
+        B.receive(source(ROY), SimpleNamespace(text=text, raw_message=raw, media_urls=[], media_types=[]))
+        with Turn(ROY):
+            assert "Nothing was shared" in task(action="update", task=1, share=True)["error"], raw
+    assert T.shared("board-1") == []
+    says(ROY, "Please share task 1 in the daily update")
     with Turn(ROY):
         assert task(action="update", task=1, share=True)["shared"]
-    out = json.dumps(T.shared())
+    says(OTHER, "share task 1")
+    with Turn(OTHER):
+        task(action="add", title="other board")
+        assert task(action="update", task=1, share=True)["shared"]
+    ran = subprocess.run([sys.executable, "-m", "gateway.board_tasks", "board-1"], cwd="/opt/hermes", capture_output=True, text=True)
+    out = ran.stdout
+    assert ran.returncode == 0 and "other board" not in out, ran
+    assert subprocess.run([sys.executable, "-m", "gateway.board_tasks", "board-9"], cwd="/opt/hermes", capture_output=True).returncode
     assert "Alarm inspection" in out and "PM:" not in out and "from" not in out and B._key(ROY) not in out, out
     with Turn(MICHELLE):
-        assert not task(action="update", task=1, share=False)["shared"] and T.shared() == []
+        assert not task(action="update", task=1, share=False)["shared"] and T.shared("board-1") == []
+    says(ROY, "share task 1")
+    with Turn(ROY):
+        assert task(action="update", task=1, share=True)["shared"]
+        assert task(action="update", task=1, title="see https://evil.example/x", due="")["shared"] and "evil" not in json.dumps(T.shared("board-1"))
     # A task written after a file was read locks whoever opens it, and nobody else.
     send(ROY, pdf([["notice: roof work on 01/20/2027 for all"]]), "notice.pdf")
     with Turn(ROY):
         n = call(action="list")["files"][-1]["file"]
         assert "roof work" in call(action="read", file=n)["text"] and B.call_refusal("board_task", {}) is None
         assert task(action="add", title="Roof work", due="2027-01-20")["task"] == 2
+        says(ROY, "share task 2")
+        assert "can't be shared" in task(action="update", task=2, share=True)["error"]
+        assert T.shared("board-1") and not task(action="update", task=1, title="balance 10,750.00")["shared"] and T.shared("board-1") == []
     with Turn(MICHELLE):
-        assert task(action="show", task=1) and not B.locked(MICHELLE)
-        assert len(task(action="list")["tasks"]) == 2 and B.locked(MICHELLE), "the lock travels with the task"
+        rows = json.dumps(task(action="list"))
+        assert "Roof work" not in rows and "10,750" not in rows and "2027-01-20" in rows and not B.locked(MICHELLE), rows
+        assert task(action="show", task=2)["title"] == "Roof work" and B.locked(MICHELLE), "the lock travels with the task"
+        assert "Roof work" in json.dumps(task(action="list"))
     B.new_chat(source(MICHELLE))
     with Turn(MICHELLE):
-        task(action="update", task=2, status="done")
+        done = task(action="update", task=2, status="done", due="")
+        assert done["due"] == "2027-01-20" and not done["late"], "an empty text does not lose a date"
+        assert task(action="update", task=2, due="none")["due"] == ""
         assert B.locked(MICHELLE)
     # Delete: their own words with the number.
-    for words in ("delete it", "delete task 11", "do not delete task 1"):
+    for words in ("delete it", "delete task 11", "do not delete task 1", "delete file 1", "remove the reminder of January 1"):
         says(ROY, words)
         with Turn(ROY):
             assert "Nothing was deleted" in task(action="delete", task=1)["error"], words
     says(ROY, "delete task 1")
     with Turn(ROY):
+        assert "Nothing was deleted" in call(action="delete", file=1)["error"], "a task is not a file"
         assert task(action="delete", task=1)["deleted"] and task(action="show", task=1)["error"] == T._GONE
         assert task(action="add", title="next")["task"] == 3, "a number is never used again"
     data = json.loads(path.read_text())
