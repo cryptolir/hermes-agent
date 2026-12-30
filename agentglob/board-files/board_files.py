@@ -45,7 +45,7 @@ MAX_HITS = 20
 READ_SECONDS = 120
 READ_MEMORY = 768 * 1024 * 1024
 # What a locked chat may still use. subscriber_note only to read: a note lives on in the next chat.
-LOCKED_TOOLS = frozenset({TOOL, "todo", "clarify", "text_to_speech", "subscriber_note"})
+LOCKED_TOOLS = frozenset({TOOL, "board_task", "todo", "clarify", "text_to_speech", "subscriber_note"})
 LOCKED = ("Not available in a chat where a board file was read, so its numbers can't leave the chat. "
           "The person can send /new to start a new chat.")
 
@@ -176,12 +176,13 @@ def with_toolset(source: Any, toolsets: list) -> list:
 
 def tool_names() -> set[str]:
     """Added to the short list of a limited person who is a member."""
-    return {TOOL} if _current() else set()
+    return {TOOL, "board_task"} if _current() else set()
 
 
 def prompt_part() -> Optional[str]:
     try:
-        return PROMPT if _current() else None
+        from gateway.board_tasks import PROMPT as tasks
+        return f"{PROMPT}\n\n{tasks}" if _current() else None
     except Exception:
         logger.debug("board files prompt not loaded", exc_info=True)
         return None
@@ -247,12 +248,14 @@ def _purge_all() -> None:
     """Once a day, on any message: also a board that is quiet or no longer in the config."""
     if time.time() - _purged[0] < 86400 or not _root().is_dir():
         return
+    from gateway import board_tasks
     _purged[0] = time.time()
     for folder in _root().iterdir():
         if _NAME.fullmatch(folder.name):
             try:
                 with _store:
                     _purge(folder.name, _index(folder.name))
+                    board_tasks.purge(folder.name)
             except Exception:
                 logger.exception("board_file: old files of a board could not be removed")
 

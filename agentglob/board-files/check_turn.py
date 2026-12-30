@@ -155,9 +155,14 @@ async def checks() -> None:
     await turn(ROY, "/new", answer="")
     _, seen, out = await turn(ROY, "ANSWER https://good.example/page " + call("board_file", action="list"))
     assert "https://good.example/page" in json.dumps(out) and "10,750.00" not in seen, out
+    # A task: the tool is there, and the list is in the next chat too.
+    await turn(ROY, call("board_task", action="add", title="Alarm inspection", due="2027-01-15"))
+    await turn(ROY, "/new", answer="")
+    names, seen, _ = await turn(ROY, call("board_task", action="list"))
+    assert "board_task" in names and "Alarm inspection" in seen and "## Board tasks" in seen, seen[-1500:]
     # Someone who is not a member: no tool, no copy.
     names, seen, _ = await turn(FAR, file=bad)
-    assert "board_file" not in names and "saved as board file" not in seen and "## Board files" not in seen
+    assert not {"board_file", "board_task"} & names and "saved as board file" not in seen and "## Board files" not in seen
     assert len(list((HOME / "boards").rglob("*.pdf"))) == 1
     log = "".join(p.read_text(errors="replace") for p in (HOME / "logs").glob("*.log")) if (HOME / "logs").exists() else ""
     log += pathlib.Path("/tmp/boards-gateway.out").read_text(errors="replace")

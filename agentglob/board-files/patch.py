@@ -21,26 +21,29 @@ def change(place: str, *pairs: tuple[str, str], end: str = "") -> None:
 
 if (ROOT / "tools/board_file_tool.py").exists():
     sys.exit("patch: tools/board_file_tool.py is already there")
-for name in ("board_files.py", "board_files_reader.py"):
+for name in ("board_files.py", "board_files_reader.py", "board_tasks.py"):
     shutil.copy(pathlib.Path(__file__).with_name(name), ROOT / "gateway" / name)
     py_compile.compile(str(ROOT / "gateway" / name), doraise=True)
 
 # The tool, on Hermes' fixed list of tool modules, and its toolset.
 change("tools/registry.py", ("_TOOL_MODULES: tuple[str, ...] = (\n", '_TOOL_MODULES: tuple[str, ...] = (\n    "tools.board_file_tool",\n'))
-(ROOT / "tools/board_file_tool.py").write_text('''"""board_file: agentglob/board-files/README.md. Listed only when gateway.board_files is set."""
+(ROOT / "tools/board_file_tool.py").write_text('''"""board_file and board_task: agentglob/board-files/README.md. Listed only when gateway.board_files is set."""
+from gateway import board_tasks
 from gateway.board_files import SCHEMA, TOOL, TOOLSET, enabled, run
 from tools.registry import no_cache_check_fn, registry
 
 registry.register(name=TOOL, toolset=TOOLSET, schema=SCHEMA, check_fn=no_cache_check_fn(enabled),
                   handler=lambda args, **kw: run(args))
+registry.register(name=board_tasks.TOOL, toolset=TOOLSET, schema=board_tasks.SCHEMA, check_fn=no_cache_check_fn(enabled),
+                  handler=lambda args, **kw: board_tasks.run(args))
 ''')
 py_compile.compile(str(ROOT / "tools/board_file_tool.py"), doraise=True)
 change("tools/toolsets.py", end='''
 
-TOOLSETS["board_files"] = _ts("PDF files shared by the members of a board (gateway.board_files)", ["board_file"])
+TOOLSETS["board_files"] = _ts("PDF files and tasks shared by the members of a board (gateway.board_files)", ["board_file", "board_task"])
 ''')
 change("tools/deferral.py", ('    if name in ("subscriber_note", "owner_report") and',
-                             '    if name in ("subscriber_note", "owner_report", "board_file") and'))
+                             '    if name in ("subscriber_note", "owner_report", "board_file", "board_task") and'))
 
 # The tools of a chat turn, and the short list of a limited person.
 change("gateway/run_turn.py", (
