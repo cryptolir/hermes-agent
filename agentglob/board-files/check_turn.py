@@ -164,10 +164,69 @@ async def checks() -> None:
     names, seen, _ = await turn(FAR, file=bad)
     assert not {"board_file", "board_task"} & names and "saved as board file" not in seen and "## Board files" not in seen
     assert len(list((HOME / "boards").rglob("*.pdf"))) == 1
+    await check_ask_to_join()
     log = "".join(p.read_text(errors="replace") for p in (HOME / "logs").glob("*.log")) if (HOME / "logs").exists() else ""
     log += pathlib.Path("/tmp/boards-gateway.out").read_text(errors="replace")
+    assert "asker@example.test" not in log and "Made Up Asker" not in log, "no email or name of an asker in the log (SS-T23)"
     lines = [line for line in log.splitlines() if "gateway.board_files:" in line]
     assert any("saved file 1" in line for line in lines) and not any(w in line for line in lines for w in (ROY, FAR, "Bank Dec", "10,750")), lines
+
+
+async def press(user: str, button: str) -> None:
+    n = next(counter)
+    message = {"from": user, "id": f"wamid.in{n}", "timestamp": str(int(time.time())), "type": "interactive",
+               "interactive": {"type": "button_reply", "button_reply": {"id": button, "title": "Let them in"}}}
+    value = {"messaging_product": "whatsapp", "metadata": {"display_phone_number": "15550001", "phone_number_id": "15550001"},
+             "contacts": [{"wa_id": user, "profile": {"name": "P"}}], "messages": [message]}
+    body = json.dumps({"object": "whatsapp_business_account", "entry": [{"id": "1", "changes": [{"field": "messages", "value": value}]}]})
+    mac = hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).hexdigest()
+    async with httpx.AsyncClient() as c:
+        r = await c.post("http://127.0.0.1:8090/whatsapp/webhook", content=body,
+                         headers={"X-Hub-Signature-256": f"sha256={mac}", "Content-Type": "application/json"})
+        assert r.status_code == 200, r
+
+
+def board_page(*args: str, stdin: bytes = b"") -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", "gateway.board_page", *args], input=stdin, capture_output=True, timeout=60,
+                          cwd="/opt/hermes", env={**os.environ, "HERMES_HOME": str(HOME)})
+
+
+async def check_ask_to_join() -> None:
+    """Plan §12.4, end to end: the question goes out by code with two buttons, a press never reaches the model, only the
+    approver's press counts. Made-up asker."""
+    assert board_page("keygen").returncode == 0
+    config = (HOME / "config.yaml").read_text().replace(
+        f"board_files: {{boards: {{board-1: {{members: ['{ROY}']}}}}}}",
+        f"board_files: {{boards: {{board-1: {{members: ['{ROY}', '{FAR}'], page: {{approver: '{ROY}'}}}}}},"
+        " page: {url: 'https://board.example.test', google: true}}")
+    (HOME / "config.yaml").write_text(config)
+    await asyncio.sleep(1)
+    done = board_page("ask", stdin=json.dumps([{"id": "a" * 32, "email": "asker@example.test", "name": "Made Up Asker", "sub": "4242"}]).encode())
+    assert done.returncode == 0 and json.loads(done.stdout)["open"] == 1, done
+    # FAR is a member, not the approver: no question. ROY writes: the question goes out, and his turn goes on as always.
+    _, seen, out = await turn(FAR, "ANSWER hello")
+    assert not any(m.get("type") == "interactive" for m in out), out
+    _, seen, out = await turn(ROY, "ANSWER hello")
+    asked = [m for m in out if m.get("type") == "interactive"]
+    assert len(asked) == 1 and "asker@example.test" in asked[0]["interactive"]["body"]["text"], out
+    assert "asker@example.test" not in seen and "Made Up Asker" not in seen and "pbask" not in seen, "the model sees no question"
+    yes, no = (b["reply"]["id"] for b in asked[0]["interactive"]["action"]["buttons"])
+    assert yes.startswith("pbask:yes:") and no.startswith("pbask:no:")
+    # FAR presses ROY's button (a copy of the id): closed. ROY presses: in. Neither reaches the model.
+    for user, button, reply in ((FAR, yes, "This question is closed"), (ROY, yes, "Done: they can")):
+        calls, before = len(model_calls), len(texts(user))
+        await press(user, button)
+        for _ in range(100):
+            if any(t.startswith(reply) for t in texts(user)[before:]):
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise AssertionError(f"no answer to the press: {sent[-3:]}")
+        await asyncio.sleep(1)
+        assert len(model_calls) == calls, "a press never starts a turn"
+    joined = json.loads((HOME / "boards/.page/joined.json").read_text())
+    assert [e["email"] for e in joined["board-1"].values()] == ["asker@example.test"]
+    assert json.loads(board_page("waiting").stdout) == {"board-1": 0}
 
 
 async def main() -> None:

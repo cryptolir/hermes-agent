@@ -273,9 +273,11 @@ def _keep(user: str, source: Path, name: str) -> str:
     return f"saved as board file {number}" if new else f"already saved as board file {number}"
 
 
-def keep_bytes(user: str, data: bytes, name: str) -> tuple[str, bool]:
-    """Save one PDF of a member, by WhatsApp or from the board page (board_page.py). (number, False) = it was there."""
-    board = members()[user]
+def keep_bytes(user: str, data: bytes, name: str, board: str = "", by: str = "") -> tuple[str, bool]:
+    """Save one PDF of a member, by WhatsApp or from the board page (board_page.py). (number, False) = it was there.
+    A member on the page only has no number: board_page gives the board and ``by`` (``page:<member id>``)."""
+    board = board or members()[user]
+    by = by or _key(user)
     size = len(data)
     if size > MAX_FILE:
         raise Refused(f"it is larger than {MAX_FILE // 1024 ** 2} MB")
@@ -295,10 +297,10 @@ def keep_bytes(user: str, data: bytes, name: str) -> tuple[str, bool]:
             raise Refused("there is no room on the server right now")
         number = str(index["next"])
         _write(_folder(board) / f"{number}.pdf", data)
-        index["files"][number] = {"name": name, "by": _key(user), "at": time.time(), "size": size, "sha256": digest}
+        index["files"][number] = {"name": name, "by": by, "at": time.time(), "size": size, "sha256": digest}
         index["next"] += 1
         _save_index(board, index)
-    logger.info("board_file: saved file %s, %d bytes, from %s", number, size, _key(user))
+    logger.info("board_file: saved file %s, %d bytes, from %s", number, size, by)
     return number, True
 
 
