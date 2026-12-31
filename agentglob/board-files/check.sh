@@ -8,7 +8,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ "${1:-}" = "--on" ]; then
   BASE="${2:?usage: check.sh --on <base image>}"
   [ "$(docker image inspect -f '{{index .Config.Labels "com.agentglob.subscriber-notes"}}' "$BASE")" = 1 ] || { echo "no subscriber-notes label" >&2; exit 1; }
-  for check in check.py check_turn.py; do
+  for check in check.py check_turn.py check_page.py; do
     docker run --rm --network none --user 0 --entrypoint sh -w /opt/hermes -e HOME=/tmp -v "$DIR:/tmp/bf:ro" "$BASE" -c \
       "python3 /tmp/bf/patch.py /opt/hermes && setpriv --reuid 1000 --regid 1000 --clear-groups /opt/hermes/.venv/bin/python /tmp/bf/$check"
   done
@@ -16,7 +16,7 @@ if [ "${1:-}" = "--on" ]; then
 fi
 IMAGE="${1:?usage: check.sh <image> | --on <base image>}"
 [ "$(docker image inspect -f '{{index .Config.Labels "com.agentglob.board-files"}}' "$IMAGE")" = 1 ] || { echo "no board-files label" >&2; exit 1; }
-for check in check.py check_turn.py; do
+for check in check.py check_turn.py check_page.py; do
   docker run --rm --network none --user 1000:1000 --entrypoint /opt/hermes/.venv/bin/python -w /opt/hermes \
     -v "$DIR:/tmp/bf:ro" "$IMAGE" "/tmp/bf/$check"
 done

@@ -21,7 +21,7 @@ def change(place: str, *pairs: tuple[str, str], end: str = "") -> None:
 
 if (ROOT / "tools/board_file_tool.py").exists():
     sys.exit("patch: tools/board_file_tool.py is already there")
-for name in ("board_files.py", "board_files_reader.py", "board_tasks.py"):
+for name in ("board_files.py", "board_files_reader.py", "board_tasks.py", "board_page.py"):
     shutil.copy(pathlib.Path(__file__).with_name(name), ROOT / "gateway" / name)
     py_compile.compile(str(ROOT / "gateway" / name), doraise=True)
 
@@ -57,13 +57,16 @@ change("gateway/limited_users.py", (
     "    from gateway import board_files\n"
     "    return _agentglob_tool_names() | tool_names() | board_files.tool_names()\n"))
 
-# The PDFs of a member, before anything else: a caption that starts with "/" would lose the file.
+# The PDFs of a member, before anything else: a caption that starts with "/" would lose the file. Then the board page
+# link, by code: the model sees neither the ask nor the link (board_page.py).
 change("gateway/run_inbound.py", (
     "        limited_users.enter(self, source, event)\n",
     "        limited_users.enter(self, source, event)\n"
     "        if not is_internal:\n"
-    "            from gateway import board_files\n"
-    "            await asyncio.to_thread(board_files.receive, source, event)\n"))
+    "            from gateway import board_files, board_page\n"
+    "            await asyncio.to_thread(board_files.receive, source, event)\n"
+    "            if (_board_link := await asyncio.to_thread(board_page.answer, source, event)) is not None:\n"
+    "                return _board_link\n"))
 
 # The lock: every tool call, everything that goes out on WhatsApp, and /new, which opens it.
 change("agent/tool_executor.py", (
