@@ -70,7 +70,38 @@ it never overwrites. `public-key` prints the page's `BOARD_PUBLIC_KEY` (not a se
 - **`export`**: per board the member ids, file names and dates, the answers for uploads and, with `tasks: true`, the
   open tasks (a task from a file chat is its number only). Reads only.
 
-Check: `check_page.py` (in `check.sh`).
+**Rev 3 (plan §12): Google sign-in, and the approver lets new people in.** All optional, per board:
+
+```yaml
+      board-1:
+        members: ["15550000001", "15550000002"]
+        page:
+          emails: {"15550000001": a@example.com}   # a member's Google email
+          web: [c@example.com]                      # on the page only: not in the WhatsApp board
+          approver: "15550000001"                   # a member; the only one who says yes or no
+    page: {url: "https://propi-board.example.com", tasks: false, google: true}
+```
+
+- **`state`**: the export, signed with the same Ed25519 key over `propi-board-state\n<payload>` (so it never passes as a
+  link), with the time and a counter (max(last + 1, time in ms)). Per board the members as `{id, email: SHA-256, sub}`;
+  no number and no plain email. `export` stays the unsigned Rev 2 form.
+- **`ask`** (JSON list on stdin, by the job): asks from the page into `boards/.page/asks.json`. An ask from a member's
+  email or `sub`, the approver's, or another open ask's is closed at once; after a no, the same email or `sub` is "no"
+  for 30 days; 20 open at most; an ask ends after 7 days. Asks go to the one board with an `approver` (none or two:
+  nobody can ask).
+- **The question, by code.** When the approver writes, open asks go to them before the turn as WhatsApp buttons
+  (`pbask:yes|no:<128-bit token>`), at most 3 unanswered and 10 an hour; their message then goes on to the turn. Every
+  `pbask:` press is answered by code and never reaches the model; it counts only from the approver's number, with the
+  token of a question sent to them. Yes: `boards/.page/joined.json`, each entry with an HMAC (`ids.key`), so an entry
+  written by hand lets nobody in.
+- **`pin`** (by the job): a member's Google `sub` after their first sign-in. The first counts; a new email in the config
+  clears it. **`remove <id>`** and **`unpin <id>`** are for Liran's card. **`waiting`** gives the count of open asks for
+  the approver's daily message. **`check`** prints what is read from the config (counts only) and exits 1 when off.
+- A key under `page:` this code doesn't know is left out with one warning, it no longer turns the page off.
+- On a running release that has this layer with the Rev 2 board page, `patch.py` only puts in the new modules and the
+  one changed hook line (BUILD.md, "One new layer on a running release").
+
+Check: `check_page.py` (in `check.sh`); the press end to end in `check_turn.py`.
 
 Checks: `check.sh <image>`, or `check.sh --on <image with the layers below>` without a build. `check_turn.py` runs
 the real gateway with a PDF that asks for the balance to be sent out.

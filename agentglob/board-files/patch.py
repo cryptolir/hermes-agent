@@ -19,8 +19,19 @@ def change(place: str, *pairs: tuple[str, str], end: str = "") -> None:
     py_compile.compile(str(path), doraise=True)
 
 
+REV2_HOOK = "            if (_board_link := await asyncio.to_thread(board_page.answer, source, event)) is not None:\n"
+HOOK = "            if (_board_link := await board_page.before_turn(self, source, event)) is not None:\n"
 if (ROOT / "tools/board_file_tool.py").exists():
-    sys.exit("patch: tools/board_file_tool.py is already there")
+    # One new layer on a running release (BUILD.md): the layer is there with the Rev 2 board page. Everything of it
+    # stays as it is but the four modules and the one hook line, which is all this version changes.
+    if (ROOT / "gateway/run_inbound.py").read_text().count(REV2_HOOK) != 1:
+        sys.exit("patch: tools/board_file_tool.py is already there, and not from the Rev 2 board page")
+    change("gateway/run_inbound.py", (REV2_HOOK, HOOK))
+    for name in ("board_files.py", "board_files_reader.py", "board_tasks.py", "board_page.py"):
+        shutil.copy(pathlib.Path(__file__).with_name(name), ROOT / "gateway" / name)
+        py_compile.compile(str(ROOT / "gateway" / name), doraise=True)
+    print("patch: ok (on the Rev 2 layer)")
+    sys.exit(0)
 for name in ("board_files.py", "board_files_reader.py", "board_tasks.py", "board_page.py"):
     shutil.copy(pathlib.Path(__file__).with_name(name), ROOT / "gateway" / name)
     py_compile.compile(str(ROOT / "gateway" / name), doraise=True)
@@ -57,15 +68,15 @@ change("gateway/limited_users.py", (
     "    from gateway import board_files\n"
     "    return _agentglob_tool_names() | tool_names() | board_files.tool_names()\n"))
 
-# The PDFs of a member, before anything else: a caption that starts with "/" would lose the file. Then the board page
-# link, by code: the model sees neither the ask nor the link (board_page.py).
+# The PDFs of a member, before anything else: a caption that starts with "/" would lose the file. Then the board page,
+# by code: a press on its buttons, the link, and the approver's questions; the model sees none of them (board_page.py).
 change("gateway/run_inbound.py", (
     "        limited_users.enter(self, source, event)\n",
     "        limited_users.enter(self, source, event)\n"
     "        if not is_internal:\n"
     "            from gateway import board_files, board_page\n"
     "            await asyncio.to_thread(board_files.receive, source, event)\n"
-    "            if (_board_link := await asyncio.to_thread(board_page.answer, source, event)) is not None:\n"
+    + HOOK +
     "                return _board_link\n"))
 
 # The lock: every tool call, everything that goes out on WhatsApp, and /new, which opens it.
