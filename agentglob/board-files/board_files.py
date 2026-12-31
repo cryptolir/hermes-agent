@@ -267,11 +267,18 @@ def _clean_name(name: Any) -> str:
 
 def _keep(user: str, source: Path, name: str) -> str:
     """Save one PDF; returns the line the model sees."""
+    if source.stat().st_size > MAX_FILE:
+        raise Refused(f"it is larger than {MAX_FILE // 1024 ** 2} MB")
+    number, new = keep_bytes(user, source.read_bytes(), name)
+    return f"saved as board file {number}" if new else f"already saved as board file {number}"
+
+
+def keep_bytes(user: str, data: bytes, name: str) -> tuple[str, bool]:
+    """Save one PDF of a member, by WhatsApp or from the board page (board_page.py). (number, False) = it was there."""
     board = members()[user]
-    size = source.stat().st_size
+    size = len(data)
     if size > MAX_FILE:
         raise Refused(f"it is larger than {MAX_FILE // 1024 ** 2} MB")
-    data = source.read_bytes()
     if not data.startswith(b"%PDF-"):
         raise Refused("it is not a PDF")
     digest = hashlib.sha256(data).hexdigest()
@@ -280,7 +287,7 @@ def _keep(user: str, source: Path, name: str) -> str:
         _purge(board, index)
         for number, file in index["files"].items():
             if file.get("sha256") == digest:
-                return f"already saved as board file {number}"
+                return number, False
         if sum(f.get("size", 0) for f in index["files"].values()) + size > MAX_BOARD:
             raise Refused("the board's space is full; old files can be deleted")
         if shutil.disk_usage(_root()).free - size < MIN_DISK:
@@ -292,7 +299,7 @@ def _keep(user: str, source: Path, name: str) -> str:
         index["next"] += 1
         _save_index(board, index)
     logger.info("board_file: saved file %s, %d bytes, from %s", number, size, _key(user))
-    return f"saved as board file {number}"
+    return number, True
 
 
 def _own_words(text: str, filename: str) -> str:
@@ -306,6 +313,8 @@ def receive(source: Any, event: Any) -> None:
     """Every message, before the turn: keep the PDFs of a member and take them out of the message."""
     if enabled():
         _purge_all()
+        from gateway import board_page
+        board_page.take_in()
     user = _source_person(source)
     if not user:
         return

@@ -44,6 +44,34 @@ a date, steps with their own dates, notes (who and when) and "done". Code works 
 
 Log lines hold the file or task number, sizes and a key; never a number, a file name or text.
 
+## Board page
+
+`board_page.py`: Propi's side of a small page where members upload PDFs and see the board's list (plan: claude-skills
+`andy/PLAN-propi-shared-space.md`; the page and its DevAgents job: agentglob `propi-board/`). Off until the setting is
+there **and** the keys are made:
+
+```yaml
+gateway:
+  board_files:
+    boards: {...}
+    page: {url: "https://propi-board.example.com", tasks: false}
+```
+
+`python -m gateway.board_page keygen` (once, as the Agent's user) writes `boards/.page/signing.key` and `ids.key`, 0600;
+it never overwrites. `public-key` prints the page's `BOARD_PUBLIC_KEY` (not a secret).
+
+- **Link.** A member writes exactly "board page" or `/board`, in their own words. Code answers before the turn with a
+  link that works once, for 30 minutes; the model sees neither. One new link a minute, 5 a day. A locked chat gets
+  "send /new" instead. The token (after `#`) is signed with Ed25519: version, audience, board, member id, end, nonce.
+- **Member ids** are an HMAC of the number with `ids.key`: no phone number leaves Propi.
+- **`put <board> <upload> <member> <sha256> <name-b64>`**, PDF on stdin: the job's way in. Checks the board, the member,
+  the hash, `%PDF-`, 20 MB, 200 MB waiting; writes only `boards/.incoming/<board>/`. The gateway takes waiting files in
+  on any message, at most once a minute, through `keep_bytes` and the board's lock; after 3 days they are refused.
+- **`export`**: per board the member ids, file names and dates, the answers for uploads and, with `tasks: true`, the
+  open tasks (a task from a file chat is its number only). Reads only.
+
+Check: `check_page.py` (in `check.sh`).
+
 Checks: `check.sh <image>`, or `check.sh --on <image with the layers below>` without a build. `check_turn.py` runs
 the real gateway with a PDF that asks for the balance to be sent out.
 
